@@ -1093,4 +1093,41 @@ object MeshFactory {
         computeSmoothNormals(vArr, iArr)
         return uploadInterleaved(vArr, iArr)
     }
+
+    /** Natural 5-blade crossed 3D meadow grass tuft (y=0 base .. y=1 tapered tips for shader wind sway). */
+    fun createGrassTuftMesh(): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        val blades = 5
+        for (b in 0 until blades) {
+            val ang = (b.toFloat() / blades) * PI.toFloat() + (b % 2) * 0.28f
+            val ca = cos(ang); val sa = sin(ang)
+            val lean = (if (b % 2 == 0) 0.22f else -0.18f)
+            val halfW = 0.14f
+            val h = 0.78f + (b % 3) * 0.12f
+            val ox = cos(ang + 1.2f) * 0.12f
+            val oz = sin(ang + 1.2f) * 0.12f
+
+            val base = verts.size / 11
+            // Bottom-left, bottom-right, mid-left, mid-right, pointed tip
+            val p0x = ox - ca * halfW; val p0z = oz - sa * halfW
+            val p1x = ox + ca * halfW; val p1z = oz + sa * halfW
+            val mx = ox - sa * lean * 0.45f; val mz = oz + ca * lean * 0.45f
+            val p2x = mx - ca * halfW * 0.58f; val p2z = mz - sa * halfW * 0.58f
+            val p3x = mx + ca * halfW * 0.58f; val p3z = mz + sa * halfW * 0.58f
+            val tx = ox - sa * lean; val tz = oz + ca * lean
+
+            verts.addAll(listOf(p0x, 0f, p0z, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 1f))
+            verts.addAll(listOf(p1x, 0f, p1z, 0f, 1f, 0f, 1f, 1f, 1f, 1f, 1f))
+            verts.addAll(listOf(p2x, h * 0.52f, p2z, 0f, 1f, 0f, 1f, 1f, 1f, 0.2f, 0.5f))
+            verts.addAll(listOf(p3x, h * 0.52f, p3z, 0f, 1f, 0f, 1f, 1f, 1f, 0.8f, 0.5f))
+            verts.addAll(listOf(tx, h, tz, 0f, 1f, 0f, 1f, 1f, 1f, 0.5f, 0f))
+
+            // Two-sided rendering handled by disabling backface cull for grass pass
+            idx.add(base); idx.add(base + 1); idx.add(base + 2)
+            idx.add(base + 1); idx.add(base + 3); idx.add(base + 2)
+            idx.add(base + 2); idx.add(base + 3); idx.add(base + 4)
+        }
+        return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
+    }
 }

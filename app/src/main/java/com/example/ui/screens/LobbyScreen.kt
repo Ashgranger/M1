@@ -119,19 +119,19 @@ fun LobbyScreen(
 
     val context = LocalContext.current
     val studioRenderer = remember { LobbyStudioRenderer(context.applicationContext) }
-    var previewGearLevel by remember { mutableIntStateOf(3) } // Default iconic Lv3 Spetsnaz Altyn showcase
-    var weaponPose by remember { mutableStateOf(LobbyWeaponPose.M416) }
+    var previewGearLevel by remember { mutableIntStateOf(3) } // Default Zone Zero Vanguard Dual-NVG showcase
+    var weaponPose by remember { mutableStateOf(LobbyWeaponPose.VX47) }
     var closeUpZoom by remember { mutableStateOf(false) }
 
     val equippedSkin = ProgressionCatalog.COSMETIC_BY_ID[save.equippedCharacterSkin]
     val equippedChute = ProgressionCatalog.COSMETIC_BY_ID[save.equippedParachute]
 
     Box(modifier = Modifier.fillMaxSize().background(VoidObsidian)) {
-        // FULL-SCREEN LIVE 360° PUBG CHARACTER MIRROR STUDIO (Unobstructed Hero Stage!)
+        // FULL-SCREEN LIVE 360° ZONE ZERO OPERATIVE STUDIO (Unobstructed Hero Stage!)
         LobbyCharacterMirrorStudio(
             studioRenderer = studioRenderer,
-            shirtRgb = equippedSkin?.primaryRgb ?: floatArrayOf(0.91f, 0.89f, 0.84f),
-            tieAccentRgb = equippedSkin?.accentRgb ?: floatArrayOf(0.72f, 0.11f, 0.14f),
+            shirtRgb = equippedSkin?.primaryRgb ?: floatArrayOf(0.28f, 0.32f, 0.29f),
+            tieAccentRgb = equippedSkin?.accentRgb ?: floatArrayOf(0.14f, 0.68f, 0.78f),
             parachuteRgb = equippedChute?.primaryRgb ?: floatArrayOf(0.22f, 0.30f, 0.42f),
             gearLevel = previewGearLevel,
             weaponPose = weaponPose,
@@ -268,7 +268,7 @@ fun LobbyScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = "360 Orbit", tint = LegendaryAmber, modifier = Modifier.size(13.dp))
-                                Text("360° MIRROR · DRAG CHARACTER", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontSize = 10.sp)
+                                Text("360° OPERATIVE STUDIO · DRAG TO ORBIT", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontSize = 10.sp)
                             }
                         }
                         Spacer(Modifier.width(6.dp))
@@ -324,7 +324,7 @@ fun LobbyScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Helmet & Armor Preview (FACE / LV.1 / LV.2 / LV.3 SPETSNAZ)
+                            // Modular Tactical Headgear Preview (FACE / RECON / OPS / VANG)
                             Row(
                                 modifier = Modifier
                                     .background(VoidObsidian.copy(alpha = 0.72f), RoundedCornerShape(9.dp))
@@ -332,7 +332,7 @@ fun LobbyScreen(
                                     .padding(horizontal = 4.dp, vertical = 3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                val labels = listOf("FACE", "LV.1", "LV.2", "LV.3")
+                                val labels = listOf("FACE", "RECON", "OPS", "VANG")
                                 labels.forEachIndexed { lvl, label ->
                                     val active = previewGearLevel == lvl
                                     Surface(
@@ -355,7 +355,7 @@ fun LobbyScreen(
                                 }
                             }
 
-                            // Weapon Stance Switcher (M416 / KAR98K / FRYING PAN!)
+                            // Weapon Stance Switcher (VX-47 / K-98 / SHIELD)
                             Row(
                                 modifier = Modifier
                                     .background(VoidObsidian.copy(alpha = 0.72f), RoundedCornerShape(9.dp))
@@ -432,7 +432,7 @@ fun LobbyScreen(
                                 Icon(Icons.Default.MilitaryTech, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(17.dp))
                                 Text("SOLO ISLAND ROYALE", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontSize = 13.sp)
                             }
-                            Text("30 Players · GTA City & Outskirts", style = MaterialTheme.typography.bodyMedium, color = TextSecondary, fontSize = 11.sp)
+                            Text("30 Players · Metro City & Wildlands", style = MaterialTheme.typography.bodyMedium, color = TextSecondary, fontSize = 11.sp)
                             Text(
                                 "BP ${ProgressionManager.battlePassTier(save.battlePassXp)}/30 · Wins ${save.stats.wins} · K/D ${"%.2f".format(save.stats.kdRatio)}",
                                 style = MaterialTheme.typography.labelSmall,

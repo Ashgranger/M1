@@ -22,10 +22,10 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
     @Volatile var angularVelocityDeg: Float = 0f
     @Volatile var cameraPitchDeg: Float = 4f
     @Volatile var closeUpZoom: Boolean = false
-    @Volatile var previewGearLevel: Int = 3 // 0 = Face/Hair, 1 = Lv1, 2 = Lv2, 3 = Lv3 Spetsnaz
-    @Volatile var weaponPose: LobbyWeaponPose = LobbyWeaponPose.M416
-    @Volatile var shirtRgb: FloatArray = floatArrayOf(0.91f, 0.89f, 0.84f)
-    @Volatile var tieAccentRgb: FloatArray = floatArrayOf(0.72f, 0.11f, 0.14f)
+    @Volatile var previewGearLevel: Int = 3 // 0 = Face/ComTac, 1 = Recon, 2 = Spec-Ops, 3 = Vanguard NVG
+    @Volatile var weaponPose: LobbyWeaponPose = LobbyWeaponPose.VX47
+    @Volatile var shirtRgb: FloatArray = floatArrayOf(0.28f, 0.32f, 0.29f)
+    @Volatile var tieAccentRgb: FloatArray = floatArrayOf(0.14f, 0.68f, 0.78f)
     @Volatile var parachuteRgb: FloatArray = floatArrayOf(0.22f, 0.30f, 0.42f)
 
     private var litProgram = 0
@@ -41,6 +41,7 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
     private val projMat = FloatArray(16)
     private val viewMat = FloatArray(16)
     private val viewProjMat = FloatArray(16)
+    private val identityMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val modelMat = FloatArray(16)
     private val mvpMat = FloatArray(16)
 
@@ -99,7 +100,6 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         val fov = 32f - smoothZoom * 5f
         Matrix.perspectiveM(projMat, 0, fov, aspect, 0.1f, 60f)
 
-        // Heroic PUBG Mobile Lobby Camera Framing (Full-height standing operative!)
         val camDist = 3.50f - smoothZoom * 1.72f
         val lookY = 0.98f + smoothZoom * 0.44f
         val pitchRad = Math.toRadians(cameraPitchDeg.toDouble()).toFloat()
@@ -116,9 +116,10 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         // 1. Seamless Full-Screen Golden-Hour Tactical City Lobby Backdrop
         drawFullscreenBackdrop()
 
-        // 2. 3-Point Cinema PUBG Studio Lighting Pass (Warm Golden Key + Cool Rim + Bounce)
+        // 2. 3-Point Cinema Studio Lighting Pass
         val sunDir = floatArrayOf(0.54f, 0.62f, 0.56f)
         GLES30.glUseProgram(litProgram)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(litProgram, "uLightViewProj"), 1, false, identityMat, 0)
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(litProgram, "uSunDir"), 1, sunDir, 0)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uSunColor"), 1.08f, 0.96f, 0.82f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uAmbient"), 0.56f)
@@ -128,15 +129,17 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uCamFwd"), 0f, 0f, -1f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFlashlightOn"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uShadowsEnabled"), 1f)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uRimColor"), 0.48f, 0.76f, 1.0f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.46f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uShadowMapActive"), 0f)
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uRimColor"), 0.48f, 0.78f, 1.0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.48f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseTex"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWorldTexScale"), 0f)
 
-        // 3. Low Grounded Tactical Tarmac Helipad Pedestal with Soft Contact Shadow
+        // 3. Grounded Tactical Tarmac Helipad Pedestal with Soft Contact Shadow
         drawPedestal(0f, -0.048f, 0f, 2.55f, 0.095f, 2.55f, 0.16f, 0.18f, 0.21f, MaterialIds.MAT_STUDIO_FLOOR)
         drawPedestal(0f, -0.125f, 0f, 2.86f, 0.065f, 2.86f, 0.09f, 0.11f, 0.14f, MaterialIds.MAT_GUNMETAL)
 
-        // 4. Full-Detail Live 360° Rotatable PUBG-Mirror Operative!
+        // 4. Full-Detail Live 360° Rotatable Zone Zero Spec-Ops Vanguard!
         val gearLvl = previewGearLevel.coerceIn(0, 3)
         val spec = SoldierRenderSpec(
             x = 0f,
@@ -154,11 +157,11 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
             armorLevel = gearLvl,
             helmetLevel = gearLvl,
             backpackLevel = if (gearLvl == 0) 1 else gearLvl,
-            weaponClass = if (weaponPose == LobbyWeaponPose.KAR98K) WeaponClass.SNIPER else WeaponClass.ASSAULT_RIFLE,
+            weaponClass = if (weaponPose == LobbyWeaponPose.K98) WeaponClass.SNIPER else WeaponClass.ASSAULT_RIFLE,
             hasScope = true,
-            isSilenced = gearLvl >= 3 && weaponPose == LobbyWeaponPose.M416,
+            isSilenced = gearLvl >= 3 && weaponPose == LobbyWeaponPose.VX47,
             hasSecondaryWeapon = true,
-            hasFryingPan = true,
+            hasFryingPan = false,
             ultraDetail = true
         )
         soldierRenderer.draw(spec, litProgram, viewProjMat)

@@ -55,6 +55,7 @@ class GameWorld(val seed: Int) {
     val treeTrunks = ArrayList<InstancedProp>(600)
     val treeCanopies = ArrayList<InstancedProp>(600)
     val rocks = ArrayList<InstancedProp>(260)
+    val grassTufts = ArrayList<InstancedProp>(950)
     val bushes = ArrayList<BushProp>(220)
     val crates = ArrayList<BreakableCrate>(140)
     val barrels = ArrayList<ExplosiveBarrel>(90)
@@ -124,6 +125,63 @@ class GameWorld(val seed: Int) {
                 }
                 buildEnterableBuilding(bx, by, bz, w, d, 4.5f, floors, wallRgb, poi.highTierLoot, isDowntown = false, wallMaterialId = wallMat, rng = rng)
                 navWaypoints.add(floatArrayOf(bx, bz + d * 0.5f + 5f))
+            }
+
+            // Environmental Storytelling: Shipping Containers at Docks & Military Base, Fences at Farm!
+            if (poi.name == "Harbor Docks" || poi.name == "Mire Docks" || isMilitary) {
+                val containerColors = arrayOf(
+                    floatArrayOf(0.16f, 0.28f, 0.44f), // Industrial navy blue
+                    floatArrayOf(0.56f, 0.22f, 0.17f), // Weathered rust oxide red
+                    floatArrayOf(0.24f, 0.33f, 0.22f), // Military olive drab
+                    floatArrayOf(0.62f, 0.46f, 0.18f)  // Cargo ochre
+                )
+                val cCount = if (isMilitary) 6 else 8
+                for (ci in 0 until cCount) {
+                    val ang = (ci.toFloat() / cCount) * 6.283f + 0.35f
+                    val dist = 24f + rng.nextFloat() * (poi.radius * 0.48f)
+                    val cx = poi.x + cos(ang) * dist
+                    val cz = poi.z + sin(ang) * dist
+                    val (rd, rh) = roadNetwork.distanceToNearestRoad(cx, cz)
+                    if (rd < rh + 8f) continue
+                    val cy = terrain.getHeight(cx, cz)
+                    if (cy < 1.3f) continue
+                    val alongX = (ci % 2 == 0)
+                    val cw = if (alongX) 8.4f else 3.0f
+                    val cd = if (alongX) 3.0f else 8.4f
+                    val col = containerColors[ci % containerColors.size]
+                    // Ground container
+                    spatialGrid.add(WorldAabb(nextColliderId++, cx - cw * 0.5f, cy, cz - cd * 0.5f, cx + cw * 0.5f, cy + 3.1f, cz + cd * 0.5f, ColliderKind.BUILDING_WALL, col, materialId = MaterialIds.MAT_CONTAINER))
+                    // Occasionally stack a second container on top for real dockyard verticality!
+                    if (ci % 3 == 0) {
+                        val topCol = containerColors[(ci + 1) % containerColors.size]
+                        spatialGrid.add(WorldAabb(nextColliderId++, cx - cw * 0.48f, cy + 3.1f, cz - cd * 0.48f, cx + cw * 0.48f, cy + 6.2f, cz + cd * 0.48f, ColliderKind.BUILDING_WALL, topCol, materialId = MaterialIds.MAT_CONTAINER))
+                    }
+                }
+            }
+            if (isMilitary) {
+                // Tactical military checkpoint Hesco/concrete bunkers along base perimeter
+                val sandCol = floatArrayOf(0.56f, 0.50f, 0.38f)
+                for (si in 0 until 6) {
+                    val ang = (si / 6f) * 6.283f
+                    val sx = poi.x + cos(ang) * 56f
+                    val sz = poi.z + sin(ang) * 56f
+                    val sy = terrain.getHeight(sx, sz)
+                    if (sy > 1.5f) {
+                        spatialGrid.add(WorldAabb(nextColliderId++, sx - 3.2f, sy, sz - 0.8f, sx + 3.2f, sy + 1.35f, sz + 0.8f, ColliderKind.VAULTABLE_WALL, sandCol, materialId = MaterialIds.MAT_CONCRETE))
+                    }
+                }
+            }
+            if (isFarm) {
+                // Rustic timber pasture fencing around Red Barn Farm
+                val woodFence = floatArrayOf(0.42f, 0.30f, 0.19f)
+                for (fi in -2..2) {
+                    val fx = poi.x + fi * 12f
+                    val fz = poi.z + 32f
+                    val fy = terrain.getHeight(fx, fz)
+                    if (fy > 1.2f) {
+                        spatialGrid.add(WorldAabb(nextColliderId++, fx - 5.2f, fy, fz - 0.25f, fx + 5.2f, fy + 1.15f, fz + 0.25f, ColliderKind.VAULTABLE_WALL, woodFence, materialId = MaterialIds.MAT_WOOD_CRATE))
+                    }
+                }
             }
 
             // Spawn realistic off-road trucks / sedans near each outskirts POI
@@ -218,6 +276,28 @@ class GameWorld(val seed: Int) {
             val by = terrain.getHeight(bx, bz)
             if (by < 1.5f) continue
             bushes.add(BushProp(bx, by, bz, 2.2f + rng.nextFloat() * 0.6f))
+        }
+
+        // Instanced 3D Wind-Swaying Meadow Grass Clumps (~900) across hills, fields & outskirts
+        attempts = 0
+        while (grassTufts.size < 900 && attempts < 3600) {
+            attempts++
+            val gx = (rng.nextFloat() * 2f - 1f) * 830f
+            val gz = (rng.nextFloat() * 2f - 1f) * 830f
+            if (roadNetwork.isInsideDowntown(gx, gz)) continue
+            val (rd, rh) = roadNetwork.distanceToNearestRoad(gx, gz)
+            if (rd < rh + 3.2f) continue
+            val gy = terrain.getHeight(gx, gz)
+            if (gy < 1.4f) continue
+            val biome = terrain.getBiome(gx, gz)
+            if (biome == Biome.SNOW || (biome == Biome.DESERT && rng.nextFloat() > 0.25f)) continue
+            val sc = 0.85f + rng.nextFloat() * 0.85f
+            val (gr, gg, gb) = when (biome) {
+                Biome.DESERT -> Triple(0.46f, 0.42f, 0.22f)
+                Biome.SWAMP -> Triple(0.22f, 0.30f, 0.16f)
+                else -> Triple(0.24f + rng.nextFloat() * 0.08f, 0.39f + rng.nextFloat() * 0.10f, 0.17f)
+            }
+            grassTufts.add(InstancedProp(gx, gy - 0.04f, gz, sc * 1.15f, sc * 0.78f, sc * 1.15f, rng.nextFloat() * 6.283f, gr, gg, gb))
         }
 
         // Outdoor Breakable Crates & Explosive Red Barrels around POIs & city alleys
@@ -432,9 +512,10 @@ class GameWorld(val seed: Int) {
                 spatialGrid.add(WorldAabb(nextColliderId++, cx - hw + t, curFloorY, cz - 0.3f, cx - 1.2f, wallTop - 0.1f, cz + 0.3f, ColliderKind.BUILDING_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
             }
 
-            // Ceiling / next floor slab
-            val nextTop = wallTop + 0.42f
-            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, wallTop, cz - hd, cx + hw, nextTop, cz + hd, ColliderKind.BUILDING_FLOOR, if (f == floors - 1) roofRgb else floorRgb, materialId = MaterialIds.MAT_CONCRETE))
+            // Ceiling / next floor slab with exterior architectural ledge cornice overhang!
+            val nextTop = wallTop + 0.44f
+            val overhang = if (isDowntown) 0.35f else 0.22f
+            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw - overhang, wallTop, cz - hd - overhang, cx + hw + overhang, nextTop, cz + hd + overhang, ColliderKind.BUILDING_FLOOR, if (f == floors - 1) roofRgb else floorRgb, materialId = MaterialIds.MAT_CONCRETE))
 
             // Exterior stairwell ramp connecting each floor cleanly up to the roof!
             val rampSide = if (f % 2 == 0) 1 else -1

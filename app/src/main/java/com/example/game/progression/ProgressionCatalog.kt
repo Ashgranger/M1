@@ -77,13 +77,13 @@ object ProgressionCatalog {
 
     val COSMETICS: List<CosmeticItem> = listOf(
         // Character Skins (IDs preserved for save compatibility)
-        CosmeticItem("skin_cyber_scout", "Lone Survivor", CosmeticCategory.CHARACTER_SKIN, Rarity.COMMON, 0, 0, floatArrayOf(0.91f, 0.89f, 0.84f), floatArrayOf(0.72f, 0.11f, 0.14f), "Classic PUBG icon: crisp white shirt, crimson tie & Lv3 tactical rig."),
-        CosmeticItem("skin_dune_viper", "Dune Viper", CosmeticCategory.CHARACTER_SKIN, Rarity.UNCOMMON, 450, 0, floatArrayOf(0.68f, 0.58f, 0.40f), floatArrayOf(0.86f, 0.48f, 0.14f), "Desert recon tactical shirt & sand-tan combat harness."),
-        CosmeticItem("skin_frost_wraith", "Frost Wraith", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 850, 0, floatArrayOf(0.84f, 0.88f, 0.92f), floatArrayOf(0.18f, 0.56f, 0.82f), "Vikendi arctic field parka & slate tactical rig."),
-        CosmeticItem("skin_crimson_ronin", "Crimson Ops", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 0, 85, floatArrayOf(0.48f, 0.12f, 0.14f), floatArrayOf(0.92f, 0.72f, 0.18f), "Special forces crimson combat jacket & gold trim."),
-        CosmeticItem("skin_storm_warden", "Night Raider", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 1400, 0, floatArrayOf(0.18f, 0.21f, 0.26f), floatArrayOf(0.28f, 0.68f, 0.88f), "SWAT midnight tactical uniform & kevlar plates."),
-        CosmeticItem("skin_solar_apex", "Gold Mercenary", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 160, floatArrayOf(0.16f, 0.16f, 0.18f), floatArrayOf(0.96f, 0.74f, 0.16f), "Black-and-gold champion spec-ops trench rig."),
-        CosmeticItem("skin_toxic_mire", "Ghillie Recon", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 750, 0, floatArrayOf(0.24f, 0.34f, 0.20f), floatArrayOf(0.42f, 0.52f, 0.24f), "Erangel woodland camo fatigues & ambush gear."),
+        CosmeticItem("skin_cyber_scout", "Vanguard Zero", CosmeticCategory.CHARACTER_SKIN, Rarity.COMMON, 0, 0, floatArrayOf(0.28f, 0.32f, 0.29f), floatArrayOf(0.14f, 0.68f, 0.78f), "Zone Zero standard-issue Crye field jacket, ComTac comms & modular vanguard rig."),
+        CosmeticItem("skin_dune_viper", "Dune Viper", CosmeticCategory.CHARACTER_SKIN, Rarity.UNCOMMON, 450, 0, floatArrayOf(0.64f, 0.54f, 0.38f), floatArrayOf(0.86f, 0.48f, 0.14f), "Dust Gulch arid recon combat jacket & coyote-tan chest harness."),
+        CosmeticItem("skin_frost_wraith", "Frost Wraith", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 850, 0, floatArrayOf(0.80f, 0.85f, 0.89f), floatArrayOf(0.18f, 0.56f, 0.82f), "Frost Peak alpine field parka & winter slate ballistic rig."),
+        CosmeticItem("skin_crimson_ronin", "Crimson Ops", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 0, 85, floatArrayOf(0.46f, 0.14f, 0.16f), floatArrayOf(0.92f, 0.72f, 0.18f), "Special forces crimson combat jacket & brushed brass trim."),
+        CosmeticItem("skin_storm_warden", "Night Raider", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 1400, 0, floatArrayOf(0.17f, 0.20f, 0.25f), floatArrayOf(0.22f, 0.72f, 0.90f), "Urban tactical midnight uniform & ceramic ballistic plates."),
+        CosmeticItem("skin_solar_apex", "Gold Mercenary", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 160, floatArrayOf(0.16f, 0.16f, 0.18f), floatArrayOf(0.96f, 0.74f, 0.16f), "Obsidian-and-gold champion spec-ops assault rig."),
+        CosmeticItem("skin_toxic_mire", "Woodland Recon", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 750, 0, floatArrayOf(0.23f, 0.33f, 0.20f), floatArrayOf(0.42f, 0.52f, 0.24f), "Island woodland camo fatigues & ambush reconnaissance gear."),
         CosmeticItem("skin_phantom_zero", "Shadow Spec-Ops", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 180, floatArrayOf(0.11f, 0.13f, 0.16f), floatArrayOf(0.78f, 0.16f, 0.18f), "Classified black-ops stealth armor with crimson accent."),
 
         // Weapon Skins

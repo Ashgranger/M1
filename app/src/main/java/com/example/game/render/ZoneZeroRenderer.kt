@@ -32,11 +32,19 @@ class ZoneZeroRenderer(
 
     private var litProgram = 0
     private var instProgram = 0
+    private var shadowProgram = 0
+    private var shadowInstProgram = 0
     private var skyProgram = 0
     private var fxProgram = 0
 
+    private var shadowFbo = 0
+    private var shadowDepthTex = 0
+    private var shadowFboReady = false
+    private val shadowMapSize = 1024
+
     private lateinit var terrainMesh: GpuMesh
     private lateinit var roadMesh: GpuMesh
+    private lateinit var worldTextures: WorldTextures
     private lateinit var soldierMeshes: SoldierMeshes
     private lateinit var soldierTextures: SoldierTextures
     private lateinit var soldierRenderer: SoldierRenderer
@@ -46,6 +54,7 @@ class ZoneZeroRenderer(
     private lateinit var treeTrunkMesh: GpuMesh
     private lateinit var treeCanopyMesh: GpuMesh
     private lateinit var rockMesh: GpuMesh
+    private lateinit var grassTuftMesh: GpuMesh
     private lateinit var bushMesh: GpuMesh
     private lateinit var oilDrumMesh: GpuMesh
     private lateinit var groundQuadMesh: GpuMesh
@@ -55,7 +64,8 @@ class ZoneZeroRenderer(
     private var treeTrunkInstVbo = 0
     private var treeCanopyInstVbo = 0
     private var rockInstVbo = 0
-    private val maxInstances = 720
+    private var grassInstVbo = 0
+    private val maxInstances = 960
     private val instanceFloatArray = FloatArray(maxInstances * 10)
     private val instanceBuf: FloatBuffer =
         ByteBuffer.allocateDirect(maxInstances * 10 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -63,6 +73,10 @@ class ZoneZeroRenderer(
     private val projMat = FloatArray(16)
     private val viewMat = FloatArray(16)
     private val viewProjMat = FloatArray(16)
+    private val lightProjMat = FloatArray(16)
+    private val lightViewMat = FloatArray(16)
+    private val lightViewProjMat = FloatArray(16)
+    private val lightMvpMat = FloatArray(16)
     private val viewProjNoTrans = FloatArray(16)
     private val modelMat = FloatArray(16)
     private val mvpMat = FloatArray(16)
@@ -74,6 +88,13 @@ class ZoneZeroRenderer(
     private var elapsedSec = 0f
     private var camX = 0f; private var camY = 10f; private var camZ = 0f
     private var camFwdX = 0f; private var camFwdY = 0f; private var camFwdZ = 1f
+    // Realistic spring-damped camera state
+    private var smoothFov = 60f
+    private var smoothEyeHeight = 1.62f
+    private var smoothBackDist = 3.55f
+    private var smoothShoulder = 0.66f
+    private var smoothCamSafeDist = 3.55f
+    private var walkBobPhase = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         try {
@@ -84,12 +105,17 @@ class ZoneZeroRenderer(
 
             litProgram = GlShaders.compileProgram(GlShaders.LIT_VERT, GlShaders.LIT_FRAG)
             instProgram = GlShaders.compileProgram(GlShaders.INSTANCED_VERT, GlShaders.LIT_FRAG)
+            shadowProgram = GlShaders.compileProgram(GlShaders.SHADOW_VERT, GlShaders.SHADOW_FRAG)
+            shadowInstProgram = GlShaders.compileProgram(GlShaders.SHADOW_INST_VERT, GlShaders.SHADOW_FRAG)
             skyProgram = GlShaders.compileProgram(GlShaders.SKY_VERT, GlShaders.SKY_FRAG)
             fxProgram = GlShaders.compileProgram(GlShaders.FX_VERT, GlShaders.FX_FRAG)
 
-            // High-resolution terrain + sculpted realistic world meshes
+            initShadowMap()
+
+            // High-resolution terrain + 512x512 seamless procedural textures + sculpted world meshes
             terrainMesh = MeshFactory.createTerrainMesh(engine.world.terrain, 152)
             roadMesh = MeshFactory.createRoadNetworkMesh(engine.world.terrain, engine.world.roadNetwork)
+            worldTextures = WorldTextures()
             soldierMeshes = SoldierMeshes()
             soldierTextures = SoldierTextures()
             soldierRenderer = SoldierRenderer(soldierMeshes, soldierTextures)
@@ -99,21 +125,55 @@ class ZoneZeroRenderer(
             treeTrunkMesh = MeshFactory.createTreeTrunkMesh(10, 6)
             treeCanopyMesh = MeshFactory.createRealisticCanopyMesh(12)
             rockMesh = MeshFactory.createCraggyRockMesh(8, 11)
+            grassTuftMesh = MeshFactory.createGrassTuftMesh()
             bushMesh = MeshFactory.createFoliageBushMesh()
             oilDrumMesh = MeshFactory.createOilDrumMesh(18)
             groundQuadMesh = MeshFactory.createGroundQuadMesh()
             cylinderMesh = MeshFactory.createOpenCylinder(48)
             waterMesh = MeshFactory.createWaterPlane()
 
-            val vbos = IntArray(3)
-            GLES30.glGenBuffers(3, vbos, 0)
+            val vbos = IntArray(4)
+            GLES30.glGenBuffers(4, vbos, 0)
             treeTrunkInstVbo = vbos[0]
             treeCanopyInstVbo = vbos[1]
             rockInstVbo = vbos[2]
+            grassInstVbo = vbos[3]
+            Matrix.setIdentityM(lightViewProjMat, 0)
             lastFrameNs = System.nanoTime()
         } catch (t: Throwable) {
             onRenderError(t)
         }
+    }
+
+    private fun initShadowMap() {
+        val fbos = IntArray(1)
+        val texs = IntArray(1)
+        GLES30.glGenFramebuffers(1, fbos, 0)
+        GLES30.glGenTextures(1, texs, 0)
+        shadowFbo = fbos[0]
+        shadowDepthTex = texs[0]
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24,
+            shadowMapSize, shadowMapSize, 0,
+            GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, null
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT,
+            GLES30.GL_TEXTURE_2D, shadowDepthTex, 0
+        )
+        GLES30.glDrawBuffers(1, intArrayOf(GLES30.GL_NONE), 0)
+        GLES30.glReadBuffer(GLES30.GL_NONE)
+        shadowFboReady = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -137,27 +197,51 @@ class ZoneZeroRenderer(
             val obs = engine.getObservedActor()
 
             val scopeMode = engine.hudSnapshot.scopeMode
-            val fov = when (scopeMode) {
-                ScopeMode.SNIPER -> 20f
-                ScopeMode.RED_DOT -> 44f
-                ScopeMode.NONE -> if (obs.isAiming) 50f else if (obs.dropPhase == DropPhase.IN_PLANE) 68f else 60f
+            val targetFov = when (scopeMode) {
+                ScopeMode.SNIPER -> 19f
+                ScopeMode.RED_DOT -> 42f
+                ScopeMode.NONE -> when {
+                    obs.dropPhase == DropPhase.IN_PLANE -> 68f
+                    obs.vehicleId >= 0 -> 66f
+                    obs.isAiming -> 48f
+                    obs.isSprinting -> 65f
+                    else -> 60f
+                }
             }
-            Matrix.perspectiveM(projMat, 0, fov, viewportW.toFloat() / viewportH.toFloat(), 0.25f, quality.drawDistance + 260f)
+            smoothFov += (targetFov - smoothFov) * (dt * 11f).coerceAtMost(1f)
+            Matrix.perspectiveM(projMat, 0, smoothFov, viewportW.toFloat() / viewportH.toFloat(), 0.22f, quality.drawDistance + 260f)
 
             val yaw = obs.yaw
-            val pitch = (obs.pitch + if (obs.isHuman) engine.recoilPitchOffset else 0f).coerceIn(-1.2f, 1.2f)
-            val lookDx = sin(yaw) * cos(pitch)
+            // Subtle realistic sniper breathing sway when zoomed into 8x scope
+            val scopeBreathPitch = if (scopeMode == ScopeMode.SNIPER) sin(elapsedSec * 1.55f) * 0.0022f else 0f
+            val scopeBreathYaw = if (scopeMode == ScopeMode.SNIPER) cos(elapsedSec * 0.92f) * 0.0014f else 0f
+            val effYaw = yaw + scopeBreathYaw
+            val pitch = (obs.pitch + scopeBreathPitch + if (obs.isHuman) engine.recoilPitchOffset else 0f).coerceIn(-1.2f, 1.2f)
+            val lookDx = sin(effYaw) * cos(pitch)
             val lookDy = sin(pitch)
-            val lookDz = cos(yaw) * cos(pitch)
-            val rightX = cos(yaw)
-            val rightZ = -sin(yaw)
+            val lookDz = cos(effYaw) * cos(pitch)
+            // Right-handed screen-right vector: forward x up = (-cos(yaw), 0, sin(yaw))
+            val rightX = -cos(effYaw)
+            val rightZ = sin(effYaw)
 
-            val shakeX = if (engine.cameraShake > 0.01f) (sin(elapsedSec * 73f) * engine.cameraShake * 0.22f) else 0f
-            val shakeY = if (engine.cameraShake > 0.01f) (cos(elapsedSec * 91f) * engine.cameraShake * 0.18f) else 0f
+            val shakeX = if (engine.cameraShake > 0.01f) (sin(elapsedSec * 73f) * engine.cameraShake * 0.20f) else 0f
+            val shakeY = if (engine.cameraShake > 0.01f) (cos(elapsedSec * 91f) * engine.cameraShake * 0.16f) else 0f
 
-            val eyeHeight = if (obs.isCrouching) 1.08f else 1.62f
+            // Subtle realistic stride head-bob when moving on foot
+            val horizSpeed = sqrt(obs.vx * obs.vx + obs.vz * obs.vz)
+            if (obs.grounded && obs.vehicleId < 0 && obs.dropPhase == DropPhase.LANDED && horizSpeed > 0.6f) {
+                walkBobPhase += dt * (if (obs.isSprinting) 11.5f else 7.8f)
+            }
+            val bobAmp = if (obs.grounded && obs.vehicleId < 0 && scopeMode == ScopeMode.NONE && obs.dropPhase == DropPhase.LANDED) {
+                (horizSpeed / 9.5f).coerceIn(0f, 1f) * (if (obs.isAiming) 0.018f else 0.048f)
+            } else 0f
+            val bobY = sin(walkBobPhase * 2f) * bobAmp
+            val bobSide = cos(walkBobPhase) * bobAmp * 0.55f
+
+            val targetEyeHeight = if (obs.isCrouching) 1.10f else 1.62f
+            smoothEyeHeight += (targetEyeHeight - smoothEyeHeight) * (dt * 11f).coerceAtMost(1f)
             val anchorX = obs.x
-            val anchorY = obs.y + eyeHeight
+            val anchorY = obs.y + smoothEyeHeight + bobY
             val anchorZ = obs.z
 
             if (obs.dropPhase == DropPhase.IN_PLANE) {
@@ -167,22 +251,27 @@ class ZoneZeroRenderer(
                 Matrix.setLookAtM(viewMat, 0, camX, camY, camZ, engine.planeX, WorldConfig.PLANE_ALTITUDE - 10f, engine.planeZ, 0f, 1f, 0f)
                 camFwdX = sin(engine.planeYaw); camFwdY = -0.35f; camFwdZ = cos(engine.planeYaw)
             } else if (scopeMode != ScopeMode.NONE) {
-                camX = anchorX + lookDx * 0.35f
-                camY = anchorY + 0.05f
+                camX = anchorX + lookDx * 0.35f + shakeX * 0.35f
+                camY = anchorY + 0.05f + shakeY * 0.35f
                 camZ = anchorZ + lookDz * 0.35f
                 Matrix.setLookAtM(viewMat, 0, camX, camY, camZ, camX + lookDx * 40f, camY + lookDy * 40f, camZ + lookDz * 40f, 0f, 1f, 0f)
                 camFwdX = lookDx; camFwdY = lookDy; camFwdZ = lookDz
             } else {
-                val desiredBack = when {
+                val targetBack = when {
                     obs.dropPhase == DropPhase.FREEFALL || obs.dropPhase == DropPhase.PARACHUTE -> 8.2f
-                    obs.vehicleId >= 0 -> 8.8f
-                    obs.isAiming -> 2.05f
-                    else -> 3.65f
+                    obs.vehicleId >= 0 -> 8.6f
+                    obs.isAiming -> 1.95f
+                    obs.isSprinting -> 3.95f
+                    else -> 3.55f
                 }
-                val shoulderOffset = if (obs.vehicleId >= 0 || obs.dropPhase != DropPhase.LANDED) 0f else 0.72f
-                val targetCamX = anchorX - lookDx * desiredBack + rightX * shoulderOffset
-                val targetCamY = anchorY - lookDy * desiredBack + (if (obs.vehicleId >= 0) 2.2f else 0.40f)
-                val targetCamZ = anchorZ - lookDz * desiredBack + rightZ * shoulderOffset
+                val targetShoulder = if (obs.vehicleId >= 0 || obs.dropPhase != DropPhase.LANDED) 0f else if (obs.isAiming) 0.58f else 0.68f
+                smoothBackDist += (targetBack - smoothBackDist) * (dt * 9f).coerceAtMost(1f)
+                smoothShoulder += (targetShoulder - smoothShoulder) * (dt * 9f).coerceAtMost(1f)
+
+                val shoulderWithBob = smoothShoulder + bobSide
+                val targetCamX = anchorX - lookDx * smoothBackDist + rightX * shoulderWithBob
+                val targetCamY = anchorY - lookDy * smoothBackDist + (if (obs.vehicleId >= 0) 2.2f else 0.36f)
+                val targetCamZ = anchorZ - lookDz * smoothBackDist + rightZ * shoulderWithBob
 
                 val rayDx = targetCamX - anchorX
                 val rayDy = targetCamY - anchorY
@@ -194,22 +283,25 @@ class ZoneZeroRenderer(
                     rayLen, engine.world.terrain
                 )
                 val safeDist = if (camHit.hit) (camHit.distance - 0.35f).coerceAtLeast(0.55f) else rayLen
-                val ratio = safeDist / rayLen
+                // Pull camera inward instantly on wall hit, ease back out smoothly when clear
+                if (safeDist < smoothCamSafeDist) {
+                    smoothCamSafeDist = safeDist
+                } else {
+                    smoothCamSafeDist += (safeDist - smoothCamSafeDist) * (dt * 8f).coerceAtMost(1f)
+                }
+                val ratio = (smoothCamSafeDist / rayLen).coerceIn(0.15f, 1f)
                 camX = anchorX + rayDx * ratio + shakeX
                 camY = (anchorY + rayDy * ratio + shakeY).coerceAtLeast(engine.world.terrain.getHeight(anchorX, anchorZ) + 0.45f)
                 camZ = anchorZ + rayDz * ratio
 
-                val targetX = anchorX + lookDx * 50f + rightX * shoulderOffset * 0.25f
+                val targetX = anchorX + lookDx * 50f + rightX * smoothShoulder * 0.22f
                 val targetY = anchorY + lookDy * 50f
-                val targetZ = anchorZ + lookDz * 50f + rightZ * shoulderOffset * 0.25f
+                val targetZ = anchorZ + lookDz * 50f + rightZ * smoothShoulder * 0.22f
                 Matrix.setLookAtM(viewMat, 0, camX, camY, camZ, targetX, targetY, targetZ, 0f, 1f, 0f)
                 camFwdX = lookDx; camFwdY = lookDy; camFwdZ = lookDz
             }
 
             Matrix.multiplyMM(viewProjMat, 0, projMat, 0, viewMat, 0)
-            GLES30.glClearColor(tod.fogColor[0], tod.fogColor[1], tod.fogColor[2], 1f)
-            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-
             val sunDir = when {
                 tod.isNight -> floatArrayOf(-0.35f, 0.68f, -0.58f)
                 tod.label.contains("Golden") -> floatArrayOf(0.84f, 0.28f, 0.46f)
@@ -217,22 +309,38 @@ class ZoneZeroRenderer(
             }
             val flashlightFlag = if (obs.flashlightOn && tod.isNight) 1f else 0f
             val shadowFlag = if (quality.shadowsEnabled) 1f else 0f
+            val shadowMapActive = shadowFboReady && quality.shadowsEnabled && obs.dropPhase != DropPhase.IN_PLANE
+
+            // 0. Real-Time 1024x1024 Hardware Sun Shadow Depth Pass
+            if (shadowMapActive) {
+                renderSunShadowPass(sunDir, obs.x, obs.y, obs.z, quality.treeDensity)
+            }
+
+            GLES30.glClearColor(tod.fogColor[0], tod.fogColor[1], tod.fogColor[2], 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
             // 1. Photorealistic Sky Dome with Drifting Volumetric-Style Cumulus Clouds & Solar Halo
             drawSkyDome(sunDir)
 
-            // 2. PBR-Lit Pass: High-Res Terrain, Asphalt Highways, Downtown Skyscrapers, Vehicles & Soldiers
-            GLES30.glUseProgram(litProgram)
-            bindLightingUniforms(litProgram, sunDir, flashlightFlag, shadowFlag, quality.drawDistance)
+            // Bind shadow depth map to texture unit 1 for both lit & instanced passes
+            if (shadowMapActive) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            }
 
-            // 2a. Multi-Octave Bump-Mapped Island Terrain & Cracked Paved Asphalt Highways
+            // 2. PBR-Lit Pass: High-Res Textured Terrain, Asphalt Highways, Metro Towers, Containers, Vehicles & Soldiers
+            GLES30.glUseProgram(litProgram)
+            bindLightingUniforms(litProgram, sunDir, flashlightFlag, shadowFlag, if (shadowMapActive) 1f else 0f, quality.drawDistance)
+
+            // 2a. Multi-Octave Textured Island Terrain & Cracked Paved Asphalt Highways
             Matrix.setIdentityM(modelMat, 0)
-            drawLitMesh(terrainMesh, modelMat, 1f, 1f, 1f, useOverride = 0f, materialId = MaterialIds.MAT_TERRAIN)
+            drawLitMesh(terrainMesh, modelMat, 1f, 1f, 1f, useOverride = 0f, materialId = MaterialIds.MAT_TERRAIN, texId = worldTextures.terrainTex, worldTexScale = 0.16f)
             GLES30.glDisable(GLES30.GL_CULL_FACE)
-            drawLitMesh(roadMesh, modelMat, 1f, 1f, 1f, useOverride = 0f, materialId = MaterialIds.MAT_ASPHALT)
+            drawLitMesh(roadMesh, modelMat, 1f, 1f, 1f, useOverride = 0f, materialId = MaterialIds.MAT_ASPHALT, texId = worldTextures.asphaltTex, worldTexScale = 0.20f)
             GLES30.glEnable(GLES30.GL_CULL_FACE)
 
-            // 2b. Downtown Skyscrapers, Brick Houses, Concrete Bridges, Timber Crates & Ribbed Steel Drums
+            // 2b. Metro Skyscrapers, Brick Houses, Concrete Bridges, Shipping Containers, Timber Crates & Ribbed Steel Drums
             val maxBuildSq = (quality.drawDistance * 0.95f).let { it * it }
             val boxes = engine.world.spatialGrid.allColliders
             for (i in 0 until boxes.size) {
@@ -245,14 +353,16 @@ class ZoneZeroRenderer(
                 if (b.kind == ColliderKind.BARREL) {
                     Matrix.scaleM(modelMat, 0, b.sizeX * 0.92f, b.sizeY, b.sizeZ * 0.92f)
                     drawLitMesh(oilDrumMesh, modelMat, b.colorRgb[0], b.colorRgb[1], b.colorRgb[2], 1f, materialId = MaterialIds.MAT_METAL_BARREL)
-                } else if (b.rampAxis != 0) {
-                    val angleDeg = if (b.rampAxis == -1) -34f else 34f
-                    Matrix.rotateM(modelMat, 0, angleDeg, 0f, 0f, 1f)
-                    Matrix.scaleM(modelMat, 0, b.sizeX * 1.15f, 0.35f, b.sizeZ)
-                    drawLitMesh(cubeMesh, modelMat, b.colorRgb[0], b.colorRgb[1], b.colorRgb[2], 1f, materialId = b.materialId)
                 } else {
-                    Matrix.scaleM(modelMat, 0, b.sizeX, b.sizeY, b.sizeZ)
-                    drawLitMesh(cubeMesh, modelMat, b.colorRgb[0], b.colorRgb[1], b.colorRgb[2], 1f, materialId = b.materialId)
+                    val (texId, texScale) = worldTextureForMaterial(b.materialId)
+                    if (b.rampAxis != 0) {
+                        val angleDeg = if (b.rampAxis == -1) -34f else 34f
+                        Matrix.rotateM(modelMat, 0, angleDeg, 0f, 0f, 1f)
+                        Matrix.scaleM(modelMat, 0, b.sizeX * 1.15f, 0.35f, b.sizeZ)
+                    } else {
+                        Matrix.scaleM(modelMat, 0, b.sizeX, b.sizeY, b.sizeZ)
+                    }
+                    drawLitMesh(cubeMesh, modelMat, b.colorRgb[0], b.colorRgb[1], b.colorRgb[2], 1f, materialId = b.materialId, texId = texId, worldTexScale = texScale)
                 }
             }
 
@@ -344,19 +454,39 @@ class ZoneZeroRenderer(
                 soldierRenderer.drawActor(a, elapsedSec, ultraDetail = ultra, litProgram = litProgram, viewProjMat = viewProjMat)
             }
 
-            // 3. Instanced Realistic Multi-Tier Pine Trees, Flared Trunks & Craggy Granite Rocks
+            // 3. Instanced Multi-Tier Pine Trees, Flared Trunks, Craggy Rocks & Wind-Swaying 3D Grass Tufts
             GLES30.glUseProgram(instProgram)
-            bindLightingUniforms(instProgram, sunDir, flashlightFlag, shadowFlag, quality.drawDistance)
+            bindLightingUniforms(instProgram, sunDir, flashlightFlag, shadowFlag, if (shadowMapActive) 1f else 0f, quality.drawDistance)
             GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(instProgram, "uViewProj"), 1, false, viewProjMat, 0)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(instProgram, "uTime"), elapsedSec)
+            val uWind = GLES30.glGetUniformLocation(instProgram, "uWindStrength")
 
+            GLES30.glUniform1f(uWind, 0f)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_BARK)
             drawInstancedProps(treeTrunkMesh, treeTrunkInstVbo, engine.world.treeTrunks, quality.drawDistance * 0.85f, quality.treeDensity)
 
+            GLES30.glUniform1f(uWind, 0.055f)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_FOLIAGE)
             drawInstancedProps(treeCanopyMesh, treeCanopyInstVbo, engine.world.treeCanopies, quality.drawDistance * 0.94f, quality.treeDensity)
 
+            GLES30.glUniform1f(uWind, 0f)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_ROCK)
             drawInstancedProps(rockMesh, rockInstVbo, engine.world.rocks, quality.drawDistance * 0.78f, quality.treeDensity)
+
+            // Wind-swaying 3D meadow grass blades (double-sided for natural silhouette from any angle)
+            if (engine.world.grassTufts.isNotEmpty()) {
+                GLES30.glDisable(GLES30.GL_CULL_FACE)
+                GLES30.glUniform1f(uWind, 0.14f)
+                GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_GRASS)
+                drawInstancedProps(
+                    grassTuftMesh,
+                    grassInstVbo,
+                    engine.world.grassTufts,
+                    minOf(quality.drawDistance * 0.42f, 88f),
+                    quality.treeDensity
+                )
+                GLES30.glEnable(GLES30.GL_CULL_FACE)
+            }
 
             // 4. Translucent Realistic Pass: Reflective Ocean, Ground Contact Shadows, Tracers, Smoke & Storm
             GLES30.glEnable(GLES30.GL_BLEND)
@@ -634,7 +764,185 @@ class ZoneZeroRenderer(
         GLES30.glEnable(GLES30.GL_CULL_FACE)
     }
 
-    private fun bindLightingUniforms(program: Int, sunDir: FloatArray, flashlightFlag: Float, shadowFlag: Float, drawDist: Float) {
+    /** Renders a 1024x1024 texel-snapped orthographic sun depth map centered on the observed operative. */
+    private fun renderSunShadowPass(sunDir: FloatArray, focusX: Float, focusY: Float, focusZ: Float, treeDensity: Float) {
+        val len = sqrt(sunDir[0] * sunDir[0] + sunDir[1] * sunDir[1] + sunDir[2] * sunDir[2]).coerceAtLeast(0.001f)
+        val sx = sunDir[0] / len
+        val sy = sunDir[1] / len
+        val sz = sunDir[2] / len
+
+        // Snap shadow focus in world steps to eliminate sub-texel shadow shimmer during movement
+        val snapX = kotlin.math.floor(focusX / 2.0f) * 2.0f
+        val snapY = kotlin.math.floor(focusY / 2.0f) * 2.0f
+        val snapZ = kotlin.math.floor(focusZ / 2.0f) * 2.0f
+        val halfExtent = 86f
+        Matrix.orthoM(lightProjMat, 0, -halfExtent, halfExtent, -halfExtent, halfExtent, 2f, 260f)
+        Matrix.setLookAtM(
+            lightViewMat, 0,
+            snapX + sx * 125f, snapY + sy * 125f, snapZ + sz * 125f,
+            snapX, snapY, snapZ,
+            0f, 1f, 0f
+        )
+        Matrix.multiplyMM(lightViewProjMat, 0, lightProjMat, 0, lightViewMat, 0)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
+        GLES30.glViewport(0, 0, shadowMapSize, shadowMapSize)
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthMask(true)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_FRONT)
+
+        // 1. Standard static & dynamic shadow casters (buildings, shipping containers, walls, vehicles, soldiers)
+        GLES30.glUseProgram(shadowProgram)
+        val uLightMvp = GLES30.glGetUniformLocation(shadowProgram, "uLightMVP")
+        fun drawShadowMesh(mesh: GpuMesh, model: FloatArray) {
+            Matrix.multiplyMM(lightMvpMat, 0, lightViewProjMat, 0, model, 0)
+            GLES30.glUniformMatrix4fv(uLightMvp, 1, false, lightMvpMat, 0)
+            GLES30.glBindVertexArray(mesh.vao)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, mesh.indexCount, GLES30.GL_UNSIGNED_INT, 0)
+            GLES30.glBindVertexArray(0)
+        }
+
+        val maxShadowSq = 98f * 98f
+        val boxes = engine.world.spatialGrid.allColliders
+        for (i in 0 until boxes.size) {
+            val b = boxes[i]
+            if (!b.active) continue
+            if (b.kind == ColliderKind.TREE_TRUNK || b.kind == ColliderKind.ROCK) continue
+            val dx = b.centerX - snapX
+            val dz = b.centerZ - snapZ
+            if (dx * dx + dz * dz > maxShadowSq) continue
+            Matrix.setIdentityM(modelMat, 0)
+            Matrix.translateM(modelMat, 0, b.centerX, b.centerY, b.centerZ)
+            if (b.kind == ColliderKind.BARREL) {
+                Matrix.scaleM(modelMat, 0, b.sizeX * 0.92f, b.sizeY, b.sizeZ * 0.92f)
+                drawShadowMesh(oilDrumMesh, modelMat)
+            } else if (b.rampAxis != 0) {
+                val angleDeg = if (b.rampAxis == -1) -34f else 34f
+                Matrix.rotateM(modelMat, 0, angleDeg, 0f, 0f, 1f)
+                Matrix.scaleM(modelMat, 0, b.sizeX * 1.15f, 0.35f, b.sizeZ)
+                drawShadowMesh(cubeMesh, modelMat)
+            } else {
+                Matrix.scaleM(modelMat, 0, b.sizeX, b.sizeY, b.sizeZ)
+                drawShadowMesh(cubeMesh, modelMat)
+            }
+        }
+
+        // Vehicles cast solid body shadows
+        for (v in engine.world.vehicles) {
+            if (v.exploded) continue
+            val dx = v.x - snapX; val dz = v.z - snapZ
+            if (dx * dx + dz * dz > maxShadowSq) continue
+            Matrix.setIdentityM(modelMat, 0)
+            Matrix.translateM(modelMat, 0, v.x, v.y + 1.05f, v.z)
+            Matrix.rotateM(modelMat, 0, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.scaleM(modelMat, 0, 2.2f, 1.55f, 4.55f)
+            drawShadowMesh(cubeMesh, modelMat)
+        }
+
+        // Soldiers cast crisp directional human shadows
+        for (i in 0 until engine.actors.size) {
+            val a = engine.actors[i]
+            if (!a.alive || a.dropPhase == DropPhase.IN_PLANE || a.vehicleId >= 0) continue
+            val dx = a.x - snapX; val dz = a.z - snapZ
+            if (dx * dx + dz * dz > maxShadowSq) continue
+            val h = if (a.isCrouching) 1.25f else 1.78f
+            Matrix.setIdentityM(modelMat, 0)
+            Matrix.translateM(modelMat, 0, a.x, a.y + h * 0.5f, a.z)
+            Matrix.rotateM(modelMat, 0, Math.toDegrees(a.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.scaleM(modelMat, 0, 0.52f, h, 0.36f)
+            drawShadowMesh(limbMesh, modelMat)
+        }
+
+        // 2. Instanced Trees & Rocks cast real directional forest shadows
+        GLES30.glUseProgram(shadowInstProgram)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(shadowInstProgram, "uLightViewProj"), 1, false, lightViewProjMat, 0)
+        drawInstancedShadowProps(treeTrunkMesh, treeTrunkInstVbo, engine.world.treeTrunks, snapX, snapZ, 94f, treeDensity)
+        drawInstancedShadowProps(treeCanopyMesh, treeCanopyInstVbo, engine.world.treeCanopies, snapX, snapZ, 94f, treeDensity)
+        drawInstancedShadowProps(rockMesh, rockInstVbo, engine.world.rocks, snapX, snapZ, 94f, treeDensity)
+
+        // Restore main framebuffer & viewport
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, viewportW, viewportH)
+    }
+
+    private fun drawInstancedShadowProps(
+        mesh: GpuMesh,
+        instVbo: Int,
+        props: List<InstancedProp>,
+        focusX: Float,
+        focusZ: Float,
+        maxDist: Float,
+        density: Float
+    ) {
+        val maxDistSq = maxDist * maxDist
+        val strideStep = if (density < 0.6f) 2 else 1
+        var count = 0
+        var idx = 0
+        while (idx < props.size && count < maxInstances) {
+            val p = props[idx]
+            idx += strideStep
+            val dx = p.x - focusX
+            val dz = p.z - focusZ
+            if (dx * dx + dz * dz > maxDistSq) continue
+            val base = count * 10
+            instanceFloatArray[base] = p.x
+            instanceFloatArray[base + 1] = p.y
+            instanceFloatArray[base + 2] = p.z
+            instanceFloatArray[base + 3] = p.rotY
+            instanceFloatArray[base + 4] = p.scaleX
+            instanceFloatArray[base + 5] = p.scaleY
+            instanceFloatArray[base + 6] = p.scaleZ
+            instanceFloatArray[base + 7] = p.r
+            instanceFloatArray[base + 8] = p.g
+            instanceFloatArray[base + 9] = p.b
+            count++
+        }
+        if (count == 0) return
+
+        instanceBuf.clear()
+        instanceBuf.put(instanceFloatArray, 0, count * 10)
+        instanceBuf.position(0)
+
+        GLES30.glBindVertexArray(mesh.vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * 10 * 4, instanceBuf, GLES30.GL_STREAM_DRAW)
+
+        val stride = 10 * 4
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glVertexAttribDivisor(3, 1)
+
+        GLES30.glEnableVertexAttribArray(4)
+        GLES30.glVertexAttribPointer(4, 3, GLES30.GL_FLOAT, false, stride, 4 * 4)
+        GLES30.glVertexAttribDivisor(4, 1)
+
+        GLES30.glDrawElementsInstanced(GLES30.GL_TRIANGLES, mesh.indexCount, GLES30.GL_UNSIGNED_INT, 0, count)
+
+        GLES30.glDisableVertexAttribArray(3)
+        GLES30.glDisableVertexAttribArray(4)
+        GLES30.glBindVertexArray(0)
+    }
+
+    private fun worldTextureForMaterial(materialId: Int): Pair<Int, Float> = when (materialId) {
+        MaterialIds.MAT_CONCRETE -> worldTextures.concreteTex to 0.15f
+        MaterialIds.MAT_BRICK_WALL -> worldTextures.brickTex to 0.26f
+        MaterialIds.MAT_WOOD_CRATE -> worldTextures.woodCrateTex to 0.72f
+        MaterialIds.MAT_CONTAINER -> worldTextures.containerTex to 0.30f
+        MaterialIds.MAT_ASPHALT -> worldTextures.asphaltTex to 0.20f
+        else -> 0 to 0f
+    }
+
+    private fun bindLightingUniforms(
+        program: Int,
+        sunDir: FloatArray,
+        flashlightFlag: Float,
+        shadowFlag: Float,
+        shadowMapActive: Float,
+        drawDist: Float
+    ) {
         val tod = engine.timeOfDay
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(program, "uSunDir"), 1, sunDir, 0)
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(program, "uSunColor"), 1, tod.sunColor, 0)
@@ -647,7 +955,12 @@ class ZoneZeroRenderer(
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uShadowsEnabled"), shadowFlag)
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(program, "uRimColor"), 1, tod.skyHorizon, 0)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uRimStrength"), 0.22f)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uAlbedoTex"), 0)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uUseTex"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uWorldTexScale"), 0f)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uLightViewProj"), 1, false, lightViewProjMat, 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uShadowMap"), 1)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uShadowMapActive"), shadowMapActive)
     }
 
     private fun drawLitMesh(
@@ -655,7 +968,9 @@ class ZoneZeroRenderer(
         model: FloatArray,
         r: Float, g: Float, b: Float,
         useOverride: Float,
-        materialId: Int = MaterialIds.MAT_DEFAULT
+        materialId: Int = MaterialIds.MAT_DEFAULT,
+        texId: Int = 0,
+        worldTexScale: Float = 0f
     ) {
         Matrix.multiplyMM(mvpMat, 0, viewProjMat, 0, model, 0)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(litProgram, "uMVP"), 1, false, mvpMat, 0)
@@ -663,6 +978,15 @@ class ZoneZeroRenderer(
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uColorOverride"), r, g, b)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseOverride"), useOverride)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(litProgram, "uMaterialId"), materialId)
+        if (texId != 0) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseTex"), 1f)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWorldTexScale"), worldTexScale)
+        } else {
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseTex"), 0f)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWorldTexScale"), 0f)
+        }
         GLES30.glBindVertexArray(mesh.vao)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, mesh.indexCount, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glBindVertexArray(0)

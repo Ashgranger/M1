@@ -137,8 +137,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!vm.saveData.value.settings.gyroEnabled) return
         val engine = vm.activeEngine.value ?: return
         if (vm.screen.value != AppScreen.IN_MATCH || engine.paused) return
-        // Landscape sensor axes -> yaw & pitch delta
-        engine.input.addLookDelta(-event.values[0] * 0.025f, event.values[1] * 0.025f)
+        // Landscape sensor axes -> yaw & pitch delta (positive dYaw turns right)
+        engine.input.addLookDelta(event.values[0] * 0.025f, event.values[1] * 0.025f)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

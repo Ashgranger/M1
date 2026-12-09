@@ -168,25 +168,47 @@ fun MatchHudOverlay(
             Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = hud.flashBlindAlpha * 0.92f)))
         }
 
-        // --- TOUCH LOOK DRAG SURFACE (Right 58% of screen) ---
+        // --- FULL-HEIGHT LEFT FLOATING JOYSTICK PAD (Left 44% of screen) + RIGHT TOUCH LOOK PAD (Right 56%) ---
         if (hud.phase == MatchPhase.ACTIVE || hud.phase == MatchPhase.IN_PLANE) {
+            if (hud.phase == MatchPhase.ACTIVE) {
+                FloatingDynamicJoystick(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(0.44f)
+                        .fillMaxHeight()
+                        .padding(top = 64.dp),
+                    sprintLocked = engine.input.sprintLocked,
+                    onMove = { mx, my ->
+                        engine.input.moveX = mx
+                        engine.input.moveY = my
+                    },
+                    onSprintLockChange = { locked ->
+                        engine.input.sprintLocked = locked
+                    }
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .fillMaxWidth(0.58f)
+                    .fillMaxWidth(0.56f)
                     .fillMaxHeight()
-                    .pointerInput(engine) {
+                    .pointerInput(engine, density) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             var prev = down.position
+                            val pxPerDp = density.density.coerceAtLeast(1f)
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) break
-                                val dx = change.position.x - prev.x
-                                val dy = change.position.y - prev.y
+                                val dxDp = (change.position.x - prev.x) / pxPerDp
+                                val dyDp = (change.position.y - prev.y) / pxPerDp
                                 prev = change.position
-                                engine.input.addLookDelta(dx * 0.0055f, -dy * 0.0045f)
+                                // Subtle aim acceleration: ultra-precise slow glide + fast 180° flick
+                                val speedDp = sqrt(dxDp * dxDp + dyDp * dyDp)
+                                val accel = 0.78f + (speedDp / 26f).coerceAtMost(0.95f)
+                                engine.input.addLookDelta(dxDp * 0.0082f * accel, -dyDp * 0.0068f * accel)
                             }
                         }
                     }
@@ -458,15 +480,6 @@ fun MatchHudOverlay(
                         }
                     }
                 }
-
-                // LEFT VIRTUAL MULTI-TOUCH JOYSTICK
-                VirtualJoystick(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 22.dp),
-                    onMove = { mx, my ->
-                        engine.input.moveX = mx
-                        engine.input.moveY = my
-                    }
-                )
             }
         }
 
@@ -477,29 +490,42 @@ fun MatchHudOverlay(
             @Composable
             fun placedBtn(
                 key: String, label: String, accent: Color, active: Boolean = false,
-                holdMode: Boolean = false, onHold: ((Boolean) -> Unit)? = null, onClick: (() -> Unit)? = null
+                holdMode: Boolean = false, dragToLook: Boolean = false,
+                onHold: ((Boolean) -> Unit)? = null, onClick: (() -> Unit)? = null
             ) {
                 val lay: HudButtonLayout = layout[key] ?: return
                 val szDp = (54f * lay.scale).dp.coerceAtLeast(48.dp)
                 val szPx = with(density) { szDp.toPx() }
                 Surface(
-                    color = if (active) accent.copy(alpha = 0.55f) else VoidObsidian.copy(alpha = 0.65f),
+                    color = if (active) accent.copy(alpha = 0.50f) else VoidObsidian.copy(alpha = 0.54f),
                     shape = CircleShape,
-                    border = BorderStroke(2.dp, accent),
+                    border = BorderStroke(if (key == "fire") 2.5.dp else 1.8.dp, accent.copy(alpha = if (active) 1f else 0.85f)),
                     modifier = Modifier
                         .offset { IntOffset((lay.xFrac * wPx - szPx * 0.5f).roundToInt(), (lay.yFrac * hPx - szPx * 0.5f).roundToInt()) }
                         .size(szDp)
                         .testTag("hud_btn_$key")
                         .then(
                             if (holdMode && onHold != null) {
-                                Modifier.pointerInput(key) {
+                                Modifier.pointerInput(key, density) {
                                     awaitEachGesture {
                                         val d = awaitFirstDown(requireUnconsumed = false)
+                                        var prev = d.position
+                                        val pxPerDp = density.density.coerceAtLeast(1f)
                                         onHold(true)
                                         while (true) {
                                             val ev = awaitPointerEvent()
                                             val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
                                             if (!ch.pressed) break
+                                            if (dragToLook) {
+                                                val dxDp = (ch.position.x - prev.x) / pxPerDp
+                                                val dyDp = (ch.position.y - prev.y) / pxPerDp
+                                                prev = ch.position
+                                                if (dxDp != 0f || dyDp != 0f) {
+                                                    val speedDp = sqrt(dxDp * dxDp + dyDp * dyDp)
+                                                    val accel = 0.78f + (speedDp / 26f).coerceAtMost(0.95f)
+                                                    engine.input.addLookDelta(dxDp * 0.0082f * accel, -dyDp * 0.0068f * accel)
+                                                }
+                                            }
                                         }
                                         onHold(false)
                                     }
@@ -515,10 +541,14 @@ fun MatchHudOverlay(
                 }
             }
 
-            placedBtn("fire", "FIRE", PlasmaMagenta, holdMode = true, onHold = { engine.input.fireHeld = it })
-            placedBtn("aim", "ADS", NeonCyan, active = hud.scopeMode != ScopeMode.NONE, holdMode = true, onHold = { engine.input.aimHeld = it })
+            // FIRE supports hold + simultaneous thumb-drag aiming (pro mobile shooter standard!)
+            placedBtn("fire", "FIRE", PlasmaMagenta, active = engine.input.fireHeld, holdMode = true, dragToLook = true, onHold = { engine.input.fireHeld = it })
+            // ADS / Scope toggles smoothly with a single tap so 2-thumb players can scope + aim + shoot effortlessly
+            placedBtn("aim", if (hud.scopeMode != ScopeMode.NONE) "UNSCOPE" else "SCOPE", NeonCyan, active = hud.scopeMode != ScopeMode.NONE) {
+                engine.input.aimHeld = !engine.input.aimHeld
+            }
             placedBtn("jump", "JUMP", NeonCyan) { engine.input.jumpPressed.set(true) }
-            placedBtn("crouch", if (hud.isCrouching) "UP" else "CROUCH", TextSecondary, active = hud.isCrouching) { engine.input.crouchPressed.set(true) }
+            placedBtn("crouch", if (hud.isCrouching) "STAND" else "CROUCH", TextSecondary, active = hud.isCrouching) { engine.input.crouchPressed.set(true) }
             placedBtn("reload", if (hud.reloading) "..." else "RLD", LegendaryAmber) { engine.input.reloadPressed.set(true) }
             if (hud.interactPrompt != null) {
                 placedBtn("pickup", "LOOT", LegendaryAmber, active = true) { engine.input.pickupPressed.set(true) }
@@ -548,42 +578,125 @@ fun MatchHudOverlay(
 }
 
 @Composable
-private fun VirtualJoystick(modifier: Modifier = Modifier, onMove: (Float, Float) -> Unit) {
+private fun FloatingDynamicJoystick(
+    modifier: Modifier = Modifier,
+    sprintLocked: Boolean,
+    onMove: (Float, Float) -> Unit,
+    onSprintLockChange: (Boolean) -> Unit
+) {
+    val density = LocalDensity.current
+    val maxRadiusPx = with(density) { 56.dp.toPx() }
+    val knobRadiusPx = with(density) { 21.dp.toPx() }
+    val sprintThresholdPx = maxRadiusPx * 1.32f
+
+    var active by remember { mutableStateOf(false) }
+    var originX by remember { mutableFloatStateOf(0f) }
+    var originY by remember { mutableFloatStateOf(0f) }
     var knobX by remember { mutableFloatStateOf(0f) }
     var knobY by remember { mutableFloatStateOf(0f) }
-    val maxR = 52f
+    var hoveringSprintLock by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
-            .size(124.dp)
-            .pointerInput(Unit) {
+            .testTag("floating_dynamic_joystick")
+            .pointerInput(maxRadiusPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                    active = true
+                    originX = down.position.x
+                    originY = down.position.y
+                    knobX = 0f
+                    knobY = 0f
+                    hoveringSprintLock = false
+                    onSprintLockChange(false)
+
                     while (true) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                         if (!ch.pressed) {
-                            knobX = 0f; knobY = 0f
-                            onMove(0f, 0f)
+                            active = false
+                            if (hoveringSprintLock) {
+                                onSprintLockChange(true)
+                                onMove(0f, 1f)
+                            } else {
+                                onMove(0f, 0f)
+                            }
+                            knobX = 0f
+                            knobY = 0f
+                            hoveringSprintLock = false
                             break
                         }
-                        val dx = ch.position.x - center.x
-                        val dy = ch.position.y - center.y
+                        val dx = ch.position.x - originX
+                        val dy = ch.position.y - originY
                         val len = sqrt(dx * dx + dy * dy).coerceAtLeast(0.01f)
-                        val clamped = len.coerceAtMost(maxR)
+                        val clamped = len.coerceAtMost(maxRadiusPx)
                         knobX = (dx / len) * clamped
                         knobY = (dy / len) * clamped
-                        onMove(knobX / maxR, -knobY / maxR)
+
+                        // Smooth 10% inner deadzone + precision response curve
+                        val rawMag = (clamped / maxRadiusPx).coerceIn(0f, 1f)
+                        val curvedMag = if (rawMag < 0.10f) 0f else {
+                            val t = (rawMag - 0.10f) / 0.90f
+                            0.55f * t + 0.45f * t * t
+                        }
+                        val nx = (dx / len) * curvedMag
+                        val ny = (-dy / len) * curvedMag
+                        hoveringSprintLock = (-dy > sprintThresholdPx && kotlin.math.abs(dx) < maxRadiusPx * 0.65f)
+                        onMove(nx, ny)
                     }
                 }
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val c = Offset(size.width * 0.5f, size.height * 0.5f)
-            drawCircle(VoidObsidian.copy(alpha = 0.48f), radius = size.minDimension * 0.46f, center = c)
-            drawCircle(NeonCyan.copy(alpha = 0.55f), radius = size.minDimension * 0.46f, center = c, style = Stroke(2.5f))
-            drawCircle(NeonCyan.copy(alpha = 0.85f), radius = 22f, center = Offset(c.x + knobX, c.y + knobY))
+            val baseCenter = if (active) {
+                Offset(originX, originY)
+            } else {
+                Offset(
+                    x = (size.width * 0.30f).coerceIn(maxRadiusPx + 18f, size.width - maxRadiusPx),
+                    y = (size.height * 0.74f).coerceIn(maxRadiusPx, size.height - maxRadiusPx - 18f)
+                )
+            }
+            val alphaMult = if (active) 1.0f else 0.44f
+            // Outer tactical base ring
+            drawCircle(VoidObsidian.copy(alpha = 0.36f * alphaMult), radius = maxRadiusPx, center = baseCenter)
+            drawCircle(Color.White.copy(alpha = 0.42f * alphaMult), radius = maxRadiusPx, center = baseCenter, style = Stroke(2.2f))
+            // Cardinal tick marks
+            val tickLen = 7f
+            drawLine(Color.White.copy(alpha = 0.35f * alphaMult), Offset(baseCenter.x, baseCenter.y - maxRadiusPx), Offset(baseCenter.x, baseCenter.y - maxRadiusPx + tickLen), 2f)
+            drawLine(Color.White.copy(alpha = 0.35f * alphaMult), Offset(baseCenter.x, baseCenter.y + maxRadiusPx - tickLen), Offset(baseCenter.x, baseCenter.y + maxRadiusPx), 2f)
+            drawLine(Color.White.copy(alpha = 0.35f * alphaMult), Offset(baseCenter.x - maxRadiusPx, baseCenter.y), Offset(baseCenter.x - maxRadiusPx + tickLen, baseCenter.y), 2f)
+            drawLine(Color.White.copy(alpha = 0.35f * alphaMult), Offset(baseCenter.x + maxRadiusPx - tickLen, baseCenter.y), Offset(baseCenter.x + maxRadiusPx, baseCenter.y), 2f)
+
+            // Auto-Sprint lock target above the ring when pushing upward
+            if (active || sprintLocked) {
+                val sprintCenter = Offset(baseCenter.x, baseCenter.y - sprintThresholdPx)
+                val sprintCol = if (hoveringSprintLock || sprintLocked) LegendaryAmber else Color.White.copy(alpha = 0.55f)
+                drawCircle(
+                    if (hoveringSprintLock || sprintLocked) LegendaryAmber.copy(alpha = 0.35f) else VoidObsidian.copy(alpha = 0.45f),
+                    radius = 16.dp.toPx(),
+                    center = sprintCenter
+                )
+                drawCircle(sprintCol, radius = 16.dp.toPx(), center = sprintCenter, style = Stroke(2.0f))
+            }
+
+            // Thumbstick knob
+            val knobCenter = if (active) {
+                Offset(baseCenter.x + knobX, baseCenter.y + knobY)
+            } else if (sprintLocked) {
+                Offset(baseCenter.x, baseCenter.y - maxRadiusPx * 0.85f)
+            } else {
+                baseCenter
+            }
+            drawCircle(
+                color = if (hoveringSprintLock || sprintLocked) LegendaryAmber.copy(alpha = 0.85f) else NeonCyan.copy(alpha = 0.78f * alphaMult),
+                radius = knobRadiusPx,
+                center = knobCenter
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.85f * alphaMult),
+                radius = knobRadiusPx * 0.45f,
+                center = knobCenter
+            )
         }
     }
 }
@@ -610,24 +723,134 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
 
         when (hud.scopeMode) {
             ScopeMode.SNIPER -> {
-                val r = size.minDimension * 0.42f
-                drawCircle(Color.Black.copy(alpha = 0.85f), radius = size.maxDimension, style = Stroke(width = size.maxDimension * 2f - r * 2f))
-                drawCircle(NeonCyan.copy(alpha = 0.8f), radius = r, center = Offset(cx, cy), style = Stroke(3f))
-                drawLine(NeonCyan.copy(alpha = 0.75f), Offset(cx - r, cy), Offset(cx + r, cy), 1.8f)
-                drawLine(NeonCyan.copy(alpha = 0.75f), Offset(cx, cy - r), Offset(cx, cy + r), 1.8f)
-                drawCircle(PlasmaMagenta, radius = 3.5f, center = Offset(cx, cy))
+                val r = size.minDimension * 0.43f
+                val center = Offset(cx, cy)
+
+                // Subtle cool optical anti-reflective lens tint & inner vignette
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color(0x0C38BDF8),
+                        0.72f to Color(0x160B1726),
+                        0.93f to Color(0x7A04070C),
+                        1.0f to Color(0xF5020408),
+                        center = center,
+                        radius = r
+                    ),
+                    radius = r,
+                    center = center
+                )
+
+                // Matte black scope tube exterior mask
+                drawCircle(
+                    color = Color(0xF6030508),
+                    radius = size.maxDimension,
+                    center = center,
+                    style = Stroke(width = (size.maxDimension - r) * 2f)
+                )
+
+                // Machined gunmetal ocular ring + inner optical rim sheen
+                drawCircle(Color(0xFF1F2937), radius = r + 5f, center = center, style = Stroke(10f))
+                drawCircle(Color(0xFF0B0F15), radius = r, center = center, style = Stroke(3.5f))
+                drawCircle(NeonCyan.copy(alpha = 0.28f), radius = r - 3f, center = center, style = Stroke(1.5f))
+
+                // Heavy outer duplex stadia posts (thick outer -> fine etched inner hairlines)
+                val duplexStart = r * 0.44f
+                val postColor = Color(0xEE080C12)
+                drawLine(postColor, Offset(cx - r, cy), Offset(cx - duplexStart, cy), 4.6f)
+                drawLine(postColor, Offset(cx + duplexStart, cy), Offset(cx + r, cy), 4.6f)
+                drawLine(postColor, Offset(cx, cy + duplexStart), Offset(cx, cy + r), 4.6f)
+                drawLine(postColor, Offset(cx, cy - r), Offset(cx, cy - duplexStart * 1.15f), 3.2f)
+
+                // Fine etched mil-dot hairlines
+                val wireColor = Color(0xD80A1018)
+                drawLine(wireColor, Offset(cx - duplexStart, cy), Offset(cx + duplexStart, cy), 1.4f)
+                drawLine(wireColor, Offset(cx, cy - duplexStart * 1.15f), Offset(cx, cy + duplexStart), 1.4f)
+
+                // Ballistic Windage & Elevation Mil-Dot Hash Ticks (100m - 600m drop compensation)
+                val step = r * 0.088f
+                for (i in 1..4) {
+                    val d = step * i
+                    // Horizontal windage dots & ticks
+                    val hTick = if (i % 2 == 0) 6.5f else 4.0f
+                    drawLine(wireColor, Offset(cx - d, cy - hTick), Offset(cx - d, cy + hTick), 1.5f)
+                    drawLine(wireColor, Offset(cx + d, cy - hTick), Offset(cx + d, cy + hTick), 1.5f)
+                    drawCircle(wireColor, radius = 2.0f, center = Offset(cx - d, cy))
+                    drawCircle(wireColor, radius = 2.0f, center = Offset(cx + d, cy))
+
+                    // Vertical BDC elevation drop bars (wider progressively for range leads)
+                    val dropW = 5.0f + i * 2.4f
+                    drawLine(wireColor, Offset(cx - dropW, cy + d), Offset(cx + dropW, cy + d), 1.7f)
+                    drawCircle(wireColor, radius = 1.9f, center = Offset(cx, cy + d))
+                    if (i <= 2) {
+                        drawLine(wireColor, Offset(cx - 4.0f, cy - d), Offset(cx + 4.0f, cy - d), 1.4f)
+                    }
+                }
+
+                // Stadia Rangefinder Curve (Bottom-Left Optical Quadrant)
+                val rfBaseX = cx - r * 0.56f
+                val rfBaseY = cy + r * 0.42f
+                val rfW = r * 0.28f
+                drawLine(Color(0x9938BDF8), Offset(rfBaseX, rfBaseY), Offset(rfBaseX + rfW, rfBaseY), 1.4f)
+                val stadiaPath = Path().apply {
+                    moveTo(rfBaseX, rfBaseY - r * 0.16f)
+                    quadraticTo(rfBaseX + rfW * 0.45f, rfBaseY - r * 0.05f, rfBaseX + rfW, rfBaseY - r * 0.03f)
+                }
+                drawPath(stadiaPath, Color(0x9938BDF8), style = Stroke(1.4f))
+
+                // Illuminated Ballistic Center Chevron / Crimson Micro-Dot
+                drawCircle(CrimsonDanger.copy(alpha = 0.35f), radius = 6.5f, center = center)
+                drawCircle(CrimsonDanger, radius = 2.4f, center = center)
             }
             ScopeMode.RED_DOT -> {
-                drawCircle(NeonCyan.copy(alpha = 0.45f), radius = 34f, center = Offset(cx, cy), style = Stroke(2.5f))
-                drawCircle(PlasmaMagenta, radius = 4.5f, center = Offset(cx, cy))
+                val center = Offset(cx, cy)
+                val housingR = size.minDimension * 0.175f
+
+                // Holographic Reflex Sight Outer Machined Aluminum Bezel
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color(0x0A22D3EE),
+                        0.82f to Color(0x140E7490),
+                        1.0f to Color(0x45090D14),
+                        center = center,
+                        radius = housingR
+                    ),
+                    radius = housingR,
+                    center = center
+                )
+                drawCircle(Color(0xCC11161E), radius = housingR + 4f, center = center, style = Stroke(9f))
+                drawCircle(Color(0xAA2D3748), radius = housingR + 8f, center = center, style = Stroke(2.2f))
+                drawCircle(NeonCyan.copy(alpha = 0.22f), radius = housingR - 1f, center = center, style = Stroke(1.2f))
+
+                // Crisp EOTech-Style Holographic Reticle Ring + 4 Cardinal Stadia Ticks + Center Dot
+                val retR = 26f
+                val reticleCol = Color(0xFFF43F5E)
+                drawCircle(reticleCol.copy(alpha = 0.22f), radius = retR, center = center, style = Stroke(4.5f))
+                drawCircle(reticleCol.copy(alpha = 0.88f), radius = retR, center = center, style = Stroke(1.8f))
+                val tick = 7f
+                drawLine(reticleCol, Offset(cx - retR - tick, cy), Offset(cx - retR + 3f, cy), 2.0f)
+                drawLine(reticleCol, Offset(cx + retR - 3f, cy), Offset(cx + retR + tick, cy), 2.0f)
+                drawLine(reticleCol, Offset(cx, cy - retR - tick), Offset(cx, cy - retR + 3f), 2.0f)
+                drawLine(reticleCol, Offset(cx, cy + retR - 3f), Offset(cx, cy + retR + tick), 2.0f)
+                drawCircle(reticleCol.copy(alpha = 0.35f), radius = 6.5f, center = center)
+                drawCircle(Color(0xFFFFE4E6), radius = 2.6f, center = center)
             }
             ScopeMode.NONE -> {
-                val gap = 7f
+                val gap = 8f
                 val arm = 12f
-                drawLine(NeonCyan, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), 2.4f)
-                drawLine(NeonCyan, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), 2.4f)
-                drawLine(NeonCyan, Offset(cx, cy - gap - arm), Offset(cx, cy - gap), 2.4f)
-                drawLine(NeonCyan, Offset(cx, cy + gap), Offset(cx, cy + gap + arm), 2.4f)
+                val shadow = Color(0xAA000000)
+                val bright = Color(0xF2F8FAFC)
+                // Dark crisp outline pass so crosshair stays readable over bright snow/sand/sky
+                drawLine(shadow, Offset(cx - gap - arm - 1f, cy), Offset(cx - gap + 1f, cy), 4.2f)
+                drawLine(shadow, Offset(cx + gap - 1f, cy), Offset(cx + gap + arm + 1f, cy), 4.2f)
+                drawLine(shadow, Offset(cx, cy - gap - arm - 1f), Offset(cx, cy - gap + 1f), 4.2f)
+                drawLine(shadow, Offset(cx, cy + gap - 1f), Offset(cx, cy + gap + arm + 1f), 4.2f)
+                drawCircle(shadow, radius = 3.0f, center = Offset(cx, cy))
+                // High-contrast crisp center reticle
+                drawLine(bright, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), 2.0f)
+                drawLine(bright, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), 2.0f)
+                drawLine(bright, Offset(cx, cy - gap - arm), Offset(cx, cy - gap), 2.0f)
+                drawLine(bright, Offset(cx, cy + gap), Offset(cx, cy + gap + arm), 2.0f)
+                drawCircle(NeonCyan, radius = 1.8f, center = Offset(cx, cy))
             }
         }
 
@@ -645,7 +868,8 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
 
 @Composable
 private fun CompassStrip(hud: MatchHudState) {
-    val deg = ((Math.toDegrees(hud.playerYawRad.toDouble()).toInt() % 360) + 360) % 360
+    // Clockwise compass bearing: turning RIGHT decreases yaw -> increases bearing N(0)->E(90)->S(180)->W(270)
+    val deg = (((-Math.toDegrees(hud.playerYawRad.toDouble())).toInt() % 360) + 360) % 360
     val cardinal = when {
         deg in 338..360 || deg in 0..22 -> "N"
         deg in 23..67 -> "NE"
@@ -660,7 +884,7 @@ private fun CompassStrip(hud: MatchHudState) {
         val dx = hud.waypointX - hud.playerX
         val dz = hud.waypointZ - hud.playerZ
         val distM = sqrt(dx * dx + dz * dz).toInt()
-        val pinDeg = ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dz.toDouble())).toInt() % 360) + 360) % 360
+        val pinDeg = (((-Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dz.toDouble()))).toInt() % 360) + 360) % 360
         "  |  PIN ${pinDeg}° (${distM}m)"
     } else ""
 

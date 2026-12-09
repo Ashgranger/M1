@@ -198,8 +198,8 @@ class SoldierTextures {
         }
 
         /**
-         * 512x512 Crisp Classic PUBG White Tactical Shirt Texture (tinted by outfit color in shader!)
-         * Features: button placket, stitched buttons, chest pockets, natural fabric creases, battle dust.
+         * 512x512 Zone Zero Crye-Style Tactical Combat Jacket Texture (tinted by outfit color in shader!)
+         * Features: ripstop grid weave, storm-flap front zipper, reinforced shoulder yoke, angled zip chest pockets & battle grit.
          */
         private fun createShirtBitmap(): Bitmap {
             val w = 512; val h = 512
@@ -207,65 +207,69 @@ class SoldierTextures {
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-            // Crisp off-white woven cotton base (so multiplying by outfit RGB preserves color cleanly)
-            c.drawColor(Color.rgb(246, 244, 240))
+            // Neutral light base so equipping any tactical outfit color tints cleanly without muddying
+            c.drawColor(Color.rgb(236, 238, 240))
 
-            // Fine cotton twill weave lines
-            p.color = Color.argb(14, 70, 72, 76)
-            p.strokeWidth = 1f
-            for (y in 0 until h step 4) {
-                c.drawLine(0f, y.toFloat(), w.toFloat(), y.toFloat(), p)
+            // Ripstop crosshatch micro-grid weave
+            p.color = Color.argb(20, 42, 46, 52)
+            p.strokeWidth = 1.1f
+            for (i in 0 until w step 6) {
+                c.drawLine(0f, i.toFloat(), w.toFloat(), i.toFloat(), p)
+                c.drawLine(i.toFloat(), 0f, i.toFloat(), h.toFloat(), p)
             }
 
-            // Subtle natural chest/waist shirt creases & folds
+            // Reinforced tactical shoulder yoke & upper chest panel
+            p.color = Color.argb(38, 36, 40, 46)
+            c.drawRect(0f, 0f, w.toFloat(), h * 0.21f, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.6f
+            p.color = Color.argb(120, 48, 52, 58)
+            c.drawLine(0f, h * 0.21f, w.toFloat(), h * 0.21f, p)
+
+            // Natural tactical jacket folds & creases
             val rng = Random(1337)
-            for (i in 0 until 26) {
+            for (i in 0 until 28) {
                 val fy = h * (0.18f + rng.nextFloat() * 0.72f)
                 val fx = rng.nextFloat() * w
-                val len = 45f + rng.nextFloat() * 90f
-                p.color = Color.argb(26, 95, 92, 86)
-                p.strokeWidth = 3f + rng.nextFloat() * 4f
-                c.drawLine(fx, fy, fx + len, fy + (rng.nextFloat() - 0.5f) * 28f, p)
+                val len = 42f + rng.nextFloat() * 88f
+                p.color = Color.argb(28, 62, 64, 68)
+                p.strokeWidth = 3f + rng.nextFloat() * 3.8f
+                c.drawLine(fx, fy, fx + len, fy + (rng.nextFloat() - 0.5f) * 26f, p)
             }
 
-            // Front Center Button Placket (u = 0.50 on createHumanTorsoMesh)
+            // Center Storm-Flap Tactical Zipper Track (u = 0.50)
             val cx = w * 0.50f
             p.style = Paint.Style.FILL
-            p.color = Color.rgb(230, 227, 221)
-            c.drawRect(cx - 14f, 0f, cx + 14f, h.toFloat(), p)
-            p.style = Paint.Style.STROKE
+            p.color = Color.rgb(198, 200, 204)
+            c.drawRect(cx - 12f, 0f, cx + 12f, h.toFloat(), p)
+            p.color = Color.rgb(74, 78, 84)
+            c.drawRect(cx - 2.5f, 0f, cx + 2.5f, h.toFloat(), p)
+            // Zipper teeth ticks
             p.strokeWidth = 2f
-            p.color = Color.argb(110, 110, 108, 102)
-            c.drawLine(cx - 14f, 0f, cx - 14f, h.toFloat(), p)
-            c.drawLine(cx + 14f, 0f, cx + 14f, h.toFloat(), p)
-
-            // Shirt Buttons along center placket
-            p.style = Paint.Style.FILL
-            for (i in 1..6) {
-                val by = h * (0.12f + i * 0.13f)
-                p.color = Color.rgb(165, 162, 155)
-                c.drawCircle(cx, by, 5.5f, p)
-                p.color = Color.rgb(225, 222, 215)
-                c.drawCircle(cx - 1f, by - 1f, 3.8f, p)
+            p.color = Color.argb(135, 38, 42, 46)
+            for (zy in 14 until h step 10) {
+                c.drawLine(cx - 5f, zy.toFloat(), cx + 5f, zy.toFloat(), p)
             }
 
-            // Twin Buttoned Tactical Dress-Shirt Chest Pockets (left & right of center)
-            for (px in floatArrayOf(cx - 88f, cx + 28f)) {
+            // Angled Spec-Ops Utility Chest Pockets with Velcro & Zip Pulls
+            for (side in floatArrayOf(-1f, 1f)) {
+                val px = if (side < 0f) cx - 96f else cx + 30f
                 p.style = Paint.Style.FILL
-                p.color = Color.argb(24, 60, 58, 54)
-                c.drawRoundRect(RectF(px, h * 0.27f, px + 60f, h * 0.44f), 5f, 5f, p)
+                p.color = Color.argb(34, 42, 46, 52)
+                c.drawRoundRect(RectF(px, h * 0.26f, px + 66f, h * 0.45f), 6f, 6f, p)
                 p.style = Paint.Style.STROKE
-                p.strokeWidth = 2.2f
-                p.color = Color.argb(115, 105, 102, 96)
-                c.drawRoundRect(RectF(px, h * 0.27f, px + 60f, h * 0.44f), 5f, 5f, p)
-                // Pocket flap V
-                c.drawLine(px, h * 0.27f, px + 30f, h * 0.33f, p)
-                c.drawLine(px + 60f, h * 0.27f, px + 30f, h * 0.33f, p)
+                p.strokeWidth = 2.4f
+                p.color = Color.argb(128, 56, 60, 66)
+                c.drawRoundRect(RectF(px, h * 0.26f, px + 66f, h * 0.45f), 6f, 6f, p)
+                // Diagonal zip slash
+                p.strokeWidth = 3.2f
+                p.color = Color.argb(165, 34, 38, 42)
+                c.drawLine(px + 8f, h * 0.29f, px + 58f, h * 0.34f, p)
             }
 
-            // Subtle gritty PUBG battle dust near waist tuck & shoulder seams
+            // Waistline field wear & subtle dust patina
             p.style = Paint.Style.FILL
-            p.shader = LinearGradient(0f, h * 0.78f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(72, 92, 82, 68), Shader.TileMode.CLAMP)
+            p.shader = LinearGradient(0f, h * 0.78f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(78, 72, 66, 56), Shader.TileMode.CLAMP)
             c.drawRect(0f, h * 0.78f, w.toFloat(), h.toFloat(), p)
             p.shader = null
 

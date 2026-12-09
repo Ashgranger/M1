@@ -31,16 +31,16 @@ data class GameSettings(
 
     companion object {
         fun defaultHudLayout(): Map<String, HudButtonLayout> = mapOf(
-            "fire" to HudButtonLayout(0.86f, 0.72f, 1.15f),
-            "aim" to HudButtonLayout(0.75f, 0.62f, 0.95f),
-            "jump" to HudButtonLayout(0.92f, 0.48f, 0.95f),
-            "crouch" to HudButtonLayout(0.84f, 0.42f, 0.9f),
-            "reload" to HudButtonLayout(0.74f, 0.82f, 0.9f),
-            "pickup" to HudButtonLayout(0.65f, 0.66f, 0.95f),
-            "grenade" to HudButtonLayout(0.66f, 0.83f, 0.88f),
-            "heal" to HudButtonLayout(0.28f, 0.82f, 0.9f),
-            "sprint" to HudButtonLayout(0.14f, 0.44f, 0.88f),
-            "vehicle" to HudButtonLayout(0.56f, 0.72f, 0.9f)
+            "fire" to HudButtonLayout(0.86f, 0.70f, 1.32f),
+            "aim" to HudButtonLayout(0.75f, 0.58f, 1.04f),
+            "jump" to HudButtonLayout(0.92f, 0.45f, 0.98f),
+            "crouch" to HudButtonLayout(0.83f, 0.40f, 0.94f),
+            "reload" to HudButtonLayout(0.74f, 0.80f, 0.94f),
+            "pickup" to HudButtonLayout(0.66f, 0.64f, 0.98f),
+            "grenade" to HudButtonLayout(0.65f, 0.81f, 0.90f),
+            "heal" to HudButtonLayout(0.30f, 0.82f, 0.92f),
+            "sprint" to HudButtonLayout(0.11f, 0.42f, 0.88f),
+            "vehicle" to HudButtonLayout(0.56f, 0.70f, 0.94f)
         )
     }
 }

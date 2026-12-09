@@ -3,7 +3,7 @@ package com.example.game.render
 import android.opengl.GLES30
 
 // ============================================================================
-// SECTION: REALISTIC PBR-INSPIRED WORLD, SKY, WATER & CHARACTER SHADERS (GL ES 3.0)
+// SECTION: REALISTIC PBR, REAL-TIME PCF SHADOW MAP, CLOUDS & OCEAN SHADERS
 // ============================================================================
 
 object MaterialIds {
@@ -25,12 +25,47 @@ object MaterialIds {
     const val MAT_FOLIAGE = 15
     const val MAT_ROCK = 16
     const val MAT_METAL_BARREL = 17
+    const val MAT_CONTAINER = 18
+    const val MAT_GRASS = 19
 }
 
 object GlShaders {
 
-    // 1. Standard Lit PBR-Inspired World & Textured Character Shader
-    // Note: aUv uses location = 6 so it never collides with INSTANCED_VERT locations 3, 4, 5!
+    // 0a. Hardware Depth Shadow Map Pass (Standard Meshes)
+    const val SHADOW_VERT = """#version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 aPos;
+        uniform mat4 uLightMVP;
+        void main() {
+            gl_Position = uLightMVP * vec4(aPos, 1.0);
+        }
+    """
+
+    // 0b. Hardware Depth Shadow Map Pass (Instanced Trees & Rocks)
+    const val SHADOW_INST_VERT = """#version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 aPos;
+        layout(location = 3) in vec4 aInstPosRot;
+        layout(location = 4) in vec3 aInstScale;
+        uniform mat4 uLightViewProj;
+        void main() {
+            float c = cos(aInstPosRot.w);
+            float s = sin(aInstPosRot.w);
+            vec3 scaled = aPos * aInstScale;
+            vec3 rotated = vec3(scaled.x * c - scaled.z * s, scaled.y, scaled.x * s + scaled.z * c);
+            vec3 wp = rotated + aInstPosRot.xyz;
+            gl_Position = uLightViewProj * vec4(wp, 1.0);
+        }
+    """
+
+    const val SHADOW_FRAG = """#version 300 es
+        precision highp float;
+        void main() {
+            // Depth-only pass writes automatically to GL_DEPTH_ATTACHMENT
+        }
+    """
+
+    // 1. Standard Lit PBR-Inspired World & Textured Character Shader with Real-Time Sun Shadow Map
     const val LIT_VERT = """#version 300 es
         precision highp float;
         layout(location = 0) in vec3 aPos;
@@ -40,6 +75,7 @@ object GlShaders {
 
         uniform mat4 uMVP;
         uniform mat4 uModel;
+        uniform mat4 uLightViewProj;
         uniform vec3 uColorOverride;
         uniform float uUseOverride;
 
@@ -48,6 +84,7 @@ object GlShaders {
         out vec3 vNormal;
         out vec3 vColor;
         out vec2 vUv;
+        out vec4 vLightSpacePos;
 
         void main() {
             vec4 wp = uModel * vec4(aPos, 1.0);
@@ -56,6 +93,7 @@ object GlShaders {
             vNormal = normalize(mat3(uModel) * aNormal);
             vColor = mix(aColor, uColorOverride, uUseOverride);
             vUv = aUv;
+            vLightSpacePos = uLightViewProj * wp;
             gl_Position = uMVP * vec4(aPos, 1.0);
         }
     """
@@ -67,6 +105,7 @@ object GlShaders {
         in vec3 vNormal;
         in vec3 vColor;
         in vec2 vUv;
+        in vec4 vLightSpacePos;
 
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
@@ -82,6 +121,9 @@ object GlShaders {
         uniform float uRimStrength;
         uniform sampler2D uAlbedoTex;
         uniform float uUseTex;
+        uniform float uWorldTexScale;
+        uniform sampler2D uShadowMap;
+        uniform float uShadowMapActive;
 
         out vec4 fragColor;
 
@@ -114,7 +156,6 @@ object GlShaders {
             return v;
         }
 
-        // Screen-space micro-bump normal perturbation from scalar height field
         vec3 perturbNormal(vec3 N, vec3 pos, float heightVal, float strength) {
             vec3 dPosX = dFdx(pos);
             vec3 dPosY = dFdy(pos);
@@ -128,7 +169,30 @@ object GlShaders {
             return normalize(abs(det) * N - surfGrad * strength);
         }
 
-        // ACES Filmic Tone Mapping for natural daylight highlights & realistic contrast
+        // 9-Tap Soft PCF Hardware Shadow Map Sampling with Smooth Edge Fade
+        float sampleSunShadow(vec4 lightPos, float ndotl) {
+            if (uShadowMapActive < 0.5) return 1.0;
+            vec3 proj = lightPos.xyz / lightPos.w;
+            proj = proj * 0.5 + 0.5;
+            if (proj.z > 0.999 || proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99) {
+                return 1.0;
+            }
+            float edgeDist = max(abs(proj.x - 0.5), abs(proj.y - 0.5)) * 2.0;
+            float edgeFade = 1.0 - smoothstep(0.76, 0.98, edgeDist);
+            float bias = max(0.0028 * (1.0 - max(ndotl, 0.0)), 0.00075);
+            float texel = 1.0 / 1024.0;
+            float occ = 0.0;
+            for (int x = -1; x <= 1; x++) {
+                for (int y = -1; y <= 1; y++) {
+                    float d = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texel * 1.35).r;
+                    occ += (proj.z - bias > d) ? 1.0 : 0.0;
+                }
+            }
+            occ /= 9.0;
+            return mix(1.0, 1.0 - occ * 0.68, edgeFade);
+        }
+
+        // ACES Filmic Tone Mapping
         vec3 acesFilm(vec3 x) {
             const float a = 2.51;
             const float b = 0.03;
@@ -144,9 +208,15 @@ object GlShaders {
             vec3 viewDir = normalize(uCamPos - vWorldPos);
             float camDist = length(vWorldPos - uCamPos);
 
+            vec2 triUv = (abs(n.y) > 0.65) ? vWorldPos.xz :
+                         (abs(n.x) > abs(n.z) ? vWorldPos.zy : vWorldPos.xy);
+
             vec3 albedo = vColor;
+            float texLuma = 0.5;
             if (uUseTex > 0.5) {
-                vec3 texSample = texture(uAlbedoTex, vUv).rgb;
+                vec2 sampleUv = (uWorldTexScale > 0.0001) ? (triUv * uWorldTexScale) : vUv;
+                vec3 texSample = texture(uAlbedoTex, sampleUv).rgb;
+                texLuma = dot(texSample, vec3(0.299, 0.587, 0.114));
                 albedo *= texSample;
             }
 
@@ -160,160 +230,130 @@ object GlShaders {
             float sssStrength = 0.0;
             float microAo = 1.0;
 
-            vec2 triUv = (abs(n.y) > 0.65) ? vWorldPos.xz :
-                         (abs(n.x) > abs(n.z) ? vWorldPos.zy : vWorldPos.xy);
-
             if (uMaterialId == 1) {
-                // MAT_CLOTH: Woven tactical cotton / ripstop fabric micro-grain
+                // MAT_CLOTH: Woven tactical Ripstop / Cordura fabric
                 float weave = sin(vUv.x * 240.0) * sin(vUv.y * 240.0) * 0.025;
                 albedo *= (0.98 + weave);
+                bumpH = texLuma;
+                bumpStrength = (uUseTex > 0.5) ? 0.09 : 0.0;
                 specPower = 14.0;
                 specStrength = 0.08;
                 wrapDiffuse = 0.14;
             } else if (uMaterialId == 2) {
-                // MAT_SKIN: Warm subsurface-wrapped realistic skin shading
+                // MAT_SKIN: Warm subsurface-wrapped realistic skin
                 specPower = 28.0;
                 specStrength = 0.18;
                 wrapDiffuse = 0.34;
             } else if (uMaterialId == 3) {
-                // MAT_GUNMETAL: Brushed dark steel for Altyn helmet, M416 rifle & buckles
+                // MAT_GUNMETAL: Brushed tactical steel & titanium armor
                 float brush = fbm2(vec2(vUv.x * 48.0, vUv.y * 14.0));
                 albedo *= (0.92 + brush * 0.14);
-                bumpH = brush;
-                bumpStrength = 0.08;
-                specPower = 72.0;
-                specStrength = 0.76;
-                envReflect = 0.18;
+                bumpH = brush * 0.6 + texLuma * 0.4;
+                bumpStrength = 0.10;
+                specPower = 74.0;
+                specStrength = 0.78;
+                envReflect = 0.22;
             } else if (uMaterialId == 4) {
-                // MAT_VISOR_GLASS: Glossy reflective dark Spetsnaz visor & tinted car glass
+                // MAT_VISOR_GLASS: Glossy reflective ballistic optics & tinted glass
                 float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 2.5);
-                vec3 skyRefl = mix(vec3(0.22, 0.33, 0.46), uSunColor * 1.28, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-                albedo = mix(albedo, skyRefl, 0.36 + fres * 0.54);
+                vec3 skyRefl = mix(vec3(0.20, 0.34, 0.48), uSunColor * 1.28, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+                albedo = mix(albedo, skyRefl, 0.38 + fres * 0.54);
                 specPower = 160.0;
-                specStrength = 1.45;
-                envReflect = 0.45;
+                specStrength = 1.48;
+                envReflect = 0.48;
             } else if (uMaterialId == 5) {
-                // MAT_CAST_IRON: Pebbled dark cast iron for the iconic PUBG frying pan
+                // MAT_CAST_IRON: Forged matte carbon steel / ballistic shield plate
                 float pebble = valueNoise(vLocalPos.xz * 52.0 + vLocalPos.xy * 40.0);
                 albedo *= (0.90 + pebble * 0.16);
                 bumpH = pebble;
                 bumpStrength = 0.12;
-                specPower = 52.0;
+                specPower = 54.0;
                 specStrength = 0.65;
+                envReflect = 0.18;
             } else if (uMaterialId == 6) {
-                // MAT_GLASS_TOWER: Photorealistic GTA downtown skyscraper curtain wall with mullions, blinds & sky reflection
+                // MAT_GLASS_TOWER: Realistic Metro skyscraper curtain wall with blinds, spandrels & sky reflection
                 if (abs(n.y) < 0.5) {
                     vec2 cell = vec2(triUv.x / 2.5, triUv.y / 3.5);
                     vec2 f = fract(cell);
                     vec2 id = floor(cell);
                     float isGlass = step(0.11, f.x) * step(f.x, 0.89) * step(0.17, f.y) * step(f.y, 0.86);
                     float winRnd = hash21(id);
-                    float blinds = smoothstep(0.35, 0.72, f.y) * step(0.45, hash21(id + 7.3));
-                    float litWin = step(0.70, winRnd);
-                    // Sky reflection gradient across pane
-                    vec3 reflSky = mix(uFogColor * 0.65, vec3(0.26, 0.44, 0.68), clamp(f.y * 0.7 + 0.2, 0.0, 1.0));
-                    vec3 darkInterior = mix(vec3(0.06, 0.10, 0.15), reflSky, 0.46);
-                    vec3 warmOffice = vec3(0.86, 0.74, 0.52) * (0.45 + 0.55 * f.y);
+                    float blinds = smoothstep(0.32, 0.72, f.y) * step(0.45, hash21(id + 7.3));
+                    float litWin = step(0.72, winRnd);
+                    vec3 reflSky = mix(uFogColor * 0.62, vec3(0.24, 0.45, 0.72), clamp(f.y * 0.7 + 0.2, 0.0, 1.0));
+                    vec3 darkInterior = mix(vec3(0.05, 0.09, 0.14), reflSky, 0.48);
+                    vec3 warmOffice = vec3(0.88, 0.76, 0.54) * (0.45 + 0.55 * f.y);
                     vec3 glassCol = mix(darkInterior, warmOffice, litWin * 0.55);
-                    glassCol = mix(glassCol, vec3(0.32, 0.34, 0.36), blinds * 0.35);
+                    glassCol = mix(glassCol, vec3(0.34, 0.36, 0.38), blinds * 0.36);
                     float mullion = 1.0 - isGlass;
                     float spandrel = step(f.y, 0.17);
-                    vec3 frameCol = mix(albedo * 0.68, albedo * 0.52, spandrel);
+                    vec3 frameCol = mix(albedo * 0.72, albedo * 0.52, spandrel);
                     albedo = mix(glassCol, frameCol, mullion);
-                    bumpH = mullion * 0.85;
-                    bumpStrength = 0.18;
-                    specPower = mix(128.0, 18.0, mullion);
-                    specStrength = mix(1.05, 0.12, mullion);
-                    envReflect = mix(0.42, 0.04, mullion);
+                    bumpH = mullion * 0.85 + texLuma * 0.15;
+                    bumpStrength = 0.20;
+                    specPower = mix(132.0, 18.0, mullion);
+                    specStrength = mix(1.08, 0.12, mullion);
+                    envReflect = mix(0.46, 0.05, mullion);
                     emissiveBoost = isGlass * litWin * 0.22;
                 } else {
                     float roofTar = fbm2(triUv * 0.65);
                     albedo *= (0.76 + roofTar * 0.26);
-                    bumpH = roofTar;
-                    bumpStrength = 0.14;
+                    bumpH = roofTar * 0.6 + texLuma * 0.4;
+                    bumpStrength = 0.16;
                 }
             } else if (uMaterialId == 7) {
-                // MAT_BRICK_WALL: Deep-mortared running-bond weathered masonry with vertical rain grime
+                // MAT_BRICK_WALL: Textured running-bond weathered clay brickwork with recessed mortar
                 if (abs(n.y) < 0.6) {
-                    vec2 bUv = vec2(triUv.x * 1.45, triUv.y * 3.1);
-                    float row = floor(bUv.y);
-                    bUv.x += mod(row, 2.0) * 0.5;
-                    vec2 f = fract(bUv);
-                    vec2 id = floor(bUv);
-                    float mx = smoothstep(0.04, 0.09, f.x) * smoothstep(0.04, 0.09, 1.0 - f.x);
-                    float my = smoothstep(0.06, 0.13, f.y) * smoothstep(0.06, 0.13, 1.0 - f.y);
-                    float mortar = mx * my;
-                    float tone = 0.76 + hash21(id) * 0.38;
-                    float grit = valueNoise(triUv * 8.0) * 0.12;
-                    float rainStreak = fbm2(vec2(triUv.x * 0.5, triUv.y * 0.08));
-                    vec3 brickCol = albedo * (tone + grit - 0.06) * (0.86 + rainStreak * 0.22);
-                    vec3 mortarCol = vec3(0.42, 0.40, 0.36);
-                    albedo = mix(mortarCol, brickCol, mortar);
-                    bumpH = mortar * 0.75 + grit;
-                    bumpStrength = 0.22;
+                    float rainStreak = fbm2(vec2(triUv.x * 0.45, triUv.y * 0.08));
+                    albedo *= (0.88 + rainStreak * 0.20);
+                    bumpH = texLuma * 0.80 + rainStreak * 0.20;
+                    bumpStrength = 0.26;
                     specPower = 14.0;
                     specStrength = 0.09;
                 } else {
                     float grit = fbm2(triUv * 1.4);
                     albedo *= (0.82 + grit * 0.22);
                     bumpH = grit;
-                    bumpStrength = 0.12;
+                    bumpStrength = 0.14;
                 }
             } else if (uMaterialId == 8) {
-                // MAT_CONCRETE: Architectural poured concrete with form-tie seams, weathering & damp streaks
-                vec2 pUv = triUv * 0.32;
-                vec2 pf = fract(pUv);
-                float seam = smoothstep(0.015, 0.035, pf.x) * smoothstep(0.015, 0.035, pf.y);
-                float fineGrit = fbm2(triUv * 2.8);
-                float weathering = fbm2(vec2(triUv.x * 0.35, triUv.y * 0.12));
-                albedo = albedo * (0.80 + fineGrit * 0.24) * (0.88 + weathering * 0.20) * mix(0.72, 1.0, seam);
-                bumpH = fineGrit * 0.65 + seam * 0.35;
-                bumpStrength = 0.18;
-                specPower = 16.0;
-                specStrength = 0.10;
-            } else if (uMaterialId == 9) {
-                // MAT_ASPHALT: Realistic grainy highway tarmac with coarse aggregate, micro-cracks & tire sheen
-                float agg = fbm2(vWorldPos.xz * 3.8);
-                float coarse = valueNoise(vWorldPos.xz * 14.0);
-                float oilPatch = fbm2(vWorldPos.xz * 0.14);
-                float crackNoise = abs(fbm2(vWorldPos.xz * 0.55) - 0.5);
-                float crack = smoothstep(0.012, 0.038, crackNoise);
-                albedo *= (0.84 + agg * 0.22 + (coarse - 0.5) * 0.10) * mix(0.62, 1.0, crack);
-                bumpH = agg * 0.6 + coarse * 0.4;
+                // MAT_CONCRETE: Textured architectural poured concrete panels & weathering
+                float weathering = fbm2(vec2(triUv.x * 0.28, triUv.y * 0.12));
+                albedo *= (0.88 + weathering * 0.20);
+                bumpH = texLuma * 0.75 + weathering * 0.25;
                 bumpStrength = 0.20;
-                specPower = mix(22.0, 52.0, smoothstep(0.45, 0.72, oilPatch));
-                specStrength = mix(0.14, 0.34, smoothstep(0.45, 0.72, oilPatch));
+                specPower = 16.0;
+                specStrength = 0.11;
+            } else if (uMaterialId == 9) {
+                // MAT_ASPHALT: Textured grainy highway tarmac with coarse aggregate, cracks & tire oil sheen
+                float oilPatch = fbm2(vWorldPos.xz * 0.14);
+                albedo *= (0.90 + oilPatch * 0.16);
+                bumpH = texLuma * 0.72 + oilPatch * 0.28;
+                bumpStrength = 0.22;
+                specPower = mix(24.0, 56.0, smoothstep(0.45, 0.72, oilPatch));
+                specStrength = mix(0.14, 0.36, smoothstep(0.45, 0.72, oilPatch));
             } else if (uMaterialId == 10) {
-                // MAT_WOOD_CRATE: Realistic military slatted pine crates with wood grain & iron corner bands
-                vec2 wUv = triUv * 2.2;
-                float plankSeam = smoothstep(0.03, 0.08, abs(fract(wUv.y) - 0.5));
-                float grain = fbm2(vec2(wUv.x * 1.6, wUv.y * 14.0));
-                albedo *= (0.82 + grain * 0.28) * mix(0.62, 1.0, plankSeam);
-                bumpH = grain * 0.5 + plankSeam * 0.5;
-                bumpStrength = 0.18;
+                // MAT_WOOD_CRATE: Textured military stenciled slatted timber crate
+                bumpH = texLuma;
+                bumpStrength = 0.22;
                 specPower = 18.0;
                 specStrength = 0.12;
             } else if (uMaterialId == 11) {
-                // MAT_CAR_PAINT: Realistic automotive metallic clear-coat with sky reflection & Fresnel
+                // MAT_CAR_PAINT: Automotive clear-coat metallic paint
                 float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
                 vec3 skyRefl = mix(uFogColor * 0.7, vec3(0.55, 0.70, 0.88), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-                albedo = mix(albedo, skyRefl, 0.14 + fres * 0.38);
-                specPower = 96.0;
-                specStrength = 0.95;
-                envReflect = 0.35;
+                albedo = mix(albedo, skyRefl, 0.14 + fres * 0.40);
+                specPower = 104.0;
+                specStrength = 0.98;
+                envReflect = 0.38;
             } else if (uMaterialId == 12) {
-                // MAT_TERRAIN: High-detail multi-octave natural grass, earth soil, cliff granite & wet coastal sand
-                float macro = fbm2(vWorldPos.xz * 0.045);
-                float mid = fbm2(vWorldPos.xz * 0.32);
-                float micro = valueNoise(vWorldPos.xz * 2.4);
-                float blades = valueNoise(vWorldPos.xz * 9.5);
-
-                // Organic grass/dirt mottling so fields look like real countryside
+                // MAT_TERRAIN: Textured grass/soil/pebble detail + macro biome mottling + cliff granite strata
+                float macro = fbm2(vWorldPos.xz * 0.042);
+                float mid = fbm2(vWorldPos.xz * 0.28);
                 vec3 dryEarth = vec3(0.36, 0.30, 0.21);
                 vec3 lushPatch = albedo * vec3(0.92, 1.08, 0.88);
                 vec3 terrainCol = mix(albedo, lushPatch, smoothstep(0.35, 0.72, macro));
-                terrainCol = mix(terrainCol, dryEarth, smoothstep(0.62, 0.86, mid) * 0.32);
-                terrainCol *= (0.86 + mid * 0.20 + (blades - 0.5) * 0.10);
+                terrainCol = mix(terrainCol, dryEarth, smoothstep(0.64, 0.86, mid) * 0.30);
 
                 // Steep cliff layered granite rock
                 float rockBand = smoothstep(0.86, 0.58, n.y);
@@ -321,39 +361,39 @@ object GlShaders {
                 vec3 cliffCol = vec3(0.38, 0.36, 0.34) * (0.76 + strata * 0.42);
                 terrainCol = mix(terrainCol, cliffCol, rockBand * 0.82);
 
-                // Damp dark sand right along the shoreline
+                // Wet coastal shoreline darkening
                 float wetShore = 1.0 - smoothstep(0.05, 1.35, vWorldPos.y);
                 terrainCol *= mix(1.0, 0.62, wetShore);
 
                 albedo = terrainCol;
-                bumpH = mid * 0.55 + micro * 0.30 + blades * 0.15;
-                bumpStrength = mix(0.24, 0.08, clamp(camDist / 160.0, 0.0, 1.0));
-                specPower = mix(14.0, 46.0, wetShore);
-                specStrength = mix(0.06, 0.32, wetShore);
+                bumpH = texLuma * 0.62 + mid * 0.38;
+                bumpStrength = mix(0.28, 0.08, clamp(camDist / 160.0, 0.0, 1.0));
+                specPower = mix(14.0, 48.0, wetShore);
+                specStrength = mix(0.06, 0.34, wetShore);
             } else if (uMaterialId == 13) {
-                // MAT_STUDIO_FLOOR: Realistic PUBG tarmac helipad pedestal + soft boot contact shadow!
+                // MAT_STUDIO_FLOOR: Realistic tactical tarmac helipad pedestal + soft boot contact shadow
                 float r = length(vWorldPos.xz);
                 float grit = fbm2(vWorldPos.xz * 8.0);
                 float ring1 = smoothstep(0.032, 0.0, abs(r - 0.88));
                 float ring2 = smoothstep(0.024, 0.0, abs(r - 1.24));
                 float tick = smoothstep(0.95, 1.0, abs(cos(atan(vWorldPos.z, vWorldPos.x) * 18.0))) * step(0.88, r) * step(r, 1.24);
                 float shadowBoot = 1.0 - 0.64 * exp(-dot(vWorldPos.xz * vec2(1.45, 1.8), vWorldPos.xz * vec2(1.45, 1.8)) * 2.4);
-                albedo = (albedo * (0.86 + grit * 0.22) + vec3(0.85, 0.62, 0.22) * (ring1 * 0.38 + tick * 0.14) + vec3(0.28, 0.34, 0.40) * ring2 * 0.24) * shadowBoot;
+                albedo = (albedo * (0.86 + grit * 0.22) + vec3(0.08, 0.78, 0.92) * (ring1 * 0.32 + tick * 0.14) + vec3(0.28, 0.34, 0.40) * ring2 * 0.24) * shadowBoot;
                 bumpH = grit;
                 bumpStrength = 0.14;
                 specPower = 48.0;
                 specStrength = 0.42;
             } else if (uMaterialId == 14) {
-                // MAT_BARK: Deep vertical furrowed tree bark with lichen/moss shading
+                // MAT_BARK: Deep vertical furrowed tree bark with lichen/moss
                 float furrow = fbm2(vec2(atan(vLocalPos.z, vLocalPos.x) * 6.5, vWorldPos.y * 1.4));
                 float grain = valueNoise(vec2(vWorldPos.x * 8.0 + vWorldPos.z * 8.0, vWorldPos.y * 4.5));
                 albedo *= (0.68 + furrow * 0.48 + grain * 0.10);
                 bumpH = furrow * 0.75 + grain * 0.25;
-                bumpStrength = 0.32;
+                bumpStrength = 0.34;
                 specPower = 10.0;
                 specStrength = 0.05;
             } else if (uMaterialId == 15) {
-                // MAT_FOLIAGE: Natural leaf/pine needle clusters with backlit sun translucency & crown AO
+                // MAT_FOLIAGE: Leaf/needle clusters with backlit sun subsurface translucency
                 float leaves = fbm2(vWorldPos.xz * 2.4 + vec2(vWorldPos.y * 1.7, -vWorldPos.y * 1.2));
                 float microLeaf = valueNoise(vWorldPos.xz * 8.5 + vWorldPos.y * 6.0);
                 float crownShade = clamp(vLocalPos.y * 0.45 + 0.78, 0.52, 1.15);
@@ -361,7 +401,7 @@ object GlShaders {
                 bumpH = leaves * 0.65 + microLeaf * 0.35;
                 bumpStrength = 0.26;
                 wrapDiffuse = 0.32;
-                sssStrength = 0.34;
+                sssStrength = 0.36;
                 specPower = 16.0;
                 specStrength = 0.11;
             } else if (uMaterialId == 16) {
@@ -378,7 +418,7 @@ object GlShaders {
                 specPower = 20.0;
                 specStrength = 0.12;
             } else if (uMaterialId == 17) {
-                // MAT_METAL_BARREL: Industrial painted steel drum with rust patina & wear
+                // MAT_METAL_BARREL: Industrial painted steel drum with rust patina
                 float rust = smoothstep(0.55, 0.78, fbm2(triUv * 3.2));
                 vec3 rustCol = vec3(0.42, 0.20, 0.10);
                 albedo = mix(albedo, rustCol, rust * 0.45);
@@ -386,6 +426,23 @@ object GlShaders {
                 bumpStrength = 0.14;
                 specPower = mix(64.0, 16.0, rust);
                 specStrength = mix(0.68, 0.12, rust);
+            } else if (uMaterialId == 18) {
+                // MAT_CONTAINER: Corrugated ribbed steel shipping container with weathered paint & grime
+                float corrug = 0.5 + 0.5 * sin(triUv.x * 16.0);
+                float rust = smoothstep(0.60, 0.84, fbm2(triUv * 0.9));
+                albedo = mix(albedo * (0.86 + corrug * 0.22), vec3(0.38, 0.21, 0.12), rust * 0.38);
+                bumpH = corrug * 0.70 + texLuma * 0.30;
+                bumpStrength = 0.28;
+                specPower = mix(54.0, 14.0, rust);
+                specStrength = mix(0.48, 0.10, rust);
+            } else if (uMaterialId == 19) {
+                // MAT_GRASS: Wind-swaying 3D wild meadow grass tuft with root darkening & sunlit tips
+                float tip = clamp(vLocalPos.y, 0.0, 1.0);
+                albedo *= mix(0.52, 1.24, tip);
+                wrapDiffuse = 0.45;
+                sssStrength = 0.42;
+                specPower = 14.0;
+                specStrength = 0.08;
             }
 
             if (bumpStrength > 0.001) {
@@ -394,31 +451,40 @@ object GlShaders {
 
             vec3 halfVec = normalize(sun + viewDir);
 
-            // Physical Hemisphere Ambient (atmospheric sky dome + earthy warm ground bounce)
+            // Physical Hemisphere Ambient
+            // Ground-contact architectural weathering & base ambient occlusion for buildings & containers
+            float structBaseAo = 1.0;
+            if (uMaterialId == 6 || uMaterialId == 7 || uMaterialId == 8 || uMaterialId == 18) {
+                float baseT = clamp(vLocalPos.y + 0.5, 0.0, 1.0);
+                structBaseAo = mix(0.68, 1.0, smoothstep(0.0, 0.24, baseT));
+                albedo *= mix(vec3(0.84, 0.82, 0.78), vec3(1.0), smoothstep(0.0, 0.16, baseT));
+            }
+
             float hemi = n.y * 0.5 + 0.5;
             vec3 skyAmb = mix(vec3(0.58, 0.72, 0.90), uFogColor * 1.12, 0.45);
             vec3 gndAmb = vec3(0.32, 0.28, 0.22);
-            vec3 ambientLight = mix(gndAmb, skyAmb, hemi) * uAmbient * microAo;
+            vec3 ambientLight = mix(gndAmb, skyAmb, hemi) * uAmbient * microAo * structBaseAo;
 
-            // Key Sun Light + Soft Sky Bounce Fill from Opposite Side
+            // Key Sun Light + Real-Time 9-Tap PCF Cast Shadow!
             float ndotlRaw = dot(n, sun);
             float ndotl = max((ndotlRaw + wrapDiffuse) / (1.0 + wrapDiffuse), 0.0);
             float fillDot = max(dot(n, normalize(vec3(-sun.x, 0.42, -sun.z))), 0.0);
-            float shadowSoft = mix(1.0, 0.50 + 0.50 * smoothstep(0.0, 0.34, ndotl), uShadowsEnabled);
+            float shadowSoft = mix(1.0, 0.52 + 0.48 * smoothstep(0.0, 0.34, ndotl), uShadowsEnabled);
+            float castShadow = (uShadowsEnabled > 0.5) ? sampleSunShadow(vLightSpacePos, ndotlRaw) : 1.0;
 
-            // Foliage Backlit Subsurface Scattering
+            // Foliage / Grass Backlit Subsurface Scattering
             vec3 sss = vec3(0.0);
             if (sssStrength > 0.001) {
                 float backLight = pow(max(dot(viewDir, -sun), 0.0), 3.0) * 0.65 + 0.25 * max(0.0, 1.0 - abs(ndotlRaw));
-                sss = albedo * uSunColor * backLight * sssStrength;
+                sss = albedo * uSunColor * backLight * sssStrength * castShadow;
             }
 
-            // Blinn-Phong + Fresnel Microfacet Specular
+            // Blinn-Phong + Fresnel Specular (attenuated in cast shadow)
             float ndoth = max(dot(n, halfVec), 0.0);
             float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 3.2);
-            float spec = pow(ndoth, specPower) * specStrength * step(0.0, ndotlRaw + 0.15);
+            float spec = pow(ndoth, specPower) * specStrength * step(0.0, ndotlRaw + 0.15) * castShadow;
 
-            // Subtle Sky Environment Reflection on Metallic/Glass/Paint surfaces
+            // Subtle Sky Environment Reflection
             vec3 envCol = vec3(0.0);
             if (envReflect > 0.001) {
                 vec3 reflDir = reflect(-viewDir, n);
@@ -428,7 +494,7 @@ object GlShaders {
 
             vec3 rim = uRimColor * fresnel * uRimStrength;
 
-            vec3 lit = albedo * (ambientLight + ndotl * shadowSoft * uSunColor * 1.18 + fillDot * vec3(0.18, 0.22, 0.28))
+            vec3 lit = albedo * (ambientLight + ndotl * shadowSoft * castShadow * uSunColor * 1.24 + fillDot * vec3(0.18, 0.22, 0.28) * structBaseAo)
                      + uSunColor * spec
                      + sss
                      + envCol
@@ -447,22 +513,23 @@ object GlShaders {
                 }
             }
 
-            // Realistic Atmospheric Aerial Perspective (distance haze + subtle sun in-scattering)
+            // Atmospheric Aerial Perspective + Low-Lying Valley Mist + Sun In-Scattering
             if (uFogMaxDist > 1.0) {
-                float fogLin = clamp((camDist - uFogMaxDist * 0.24) / (uFogMaxDist * 0.76), 0.0, 1.0);
-                float fogFactor = fogLin * fogLin * (3.0 - 2.0 * fogLin);
+                float fogLin = clamp((camDist - uFogMaxDist * 0.22) / (uFogMaxDist * 0.78), 0.0, 1.0);
+                float distFog = fogLin * fogLin * (3.0 - 2.0 * fogLin);
+                float valleyMist = exp(-max(vWorldPos.y - 1.0, 0.0) * 0.055) * clamp((camDist - 42.0) / (uFogMaxDist * 0.85), 0.0, 1.0) * 0.32;
+                float fogFactor = clamp(distFog + valleyMist * (1.0 - distFog), 0.0, 1.0);
                 float sunScatter = pow(max(dot(normalize(vWorldPos - uCamPos), sun), 0.0), 5.0);
-                vec3 aerialFog = mix(uFogColor, uSunColor * 0.92 + uFogColor * 0.15, sunScatter * 0.34);
+                vec3 aerialFog = mix(uFogColor, uSunColor * 0.94 + uFogColor * 0.14, sunScatter * 0.36);
                 lit = mix(lit, aerialFog, fogFactor);
             }
 
-            // Filmic ACES Tone Mapping
             lit = acesFilm(lit * 1.08);
             fragColor = vec4(lit, 1.0);
         }
     """
 
-    // 2. Instanced Lit Shader for Multi-Tier Trees, Trunks & Craggy Rocks (glDrawElementsInstanced)
+    // 2. Instanced Lit Shader for Trees, Rocks & Wind-Swaying 3D Grass Tufts (with Shadow Map coords!)
     const val INSTANCED_VERT = """#version 300 es
         precision highp float;
         layout(location = 0) in vec3 aPos;
@@ -472,12 +539,16 @@ object GlShaders {
         layout(location = 5) in vec3 aInstColor;
 
         uniform mat4 uViewProj;
+        uniform mat4 uLightViewProj;
+        uniform float uTime;
+        uniform float uWindStrength;
 
         out vec3 vWorldPos;
         out vec3 vLocalPos;
         out vec3 vNormal;
         out vec3 vColor;
         out vec2 vUv;
+        out vec4 vLightSpacePos;
 
         void main() {
             float c = cos(aInstPosRot.w);
@@ -485,17 +556,25 @@ object GlShaders {
             vec3 scaled = aPos * aInstScale;
             vec3 rotated = vec3(scaled.x * c - scaled.z * s, scaled.y, scaled.x * s + scaled.z * c);
             vec3 wp = rotated + aInstPosRot.xyz;
+            // Subtle organic wind sway on upper tree boughs & 3D meadow grass tips
+            if (uWindStrength > 0.001) {
+                float bend = max(aPos.y, 0.0);
+                float gust = sin(uTime * 2.1 + aInstPosRot.x * 0.35 + aInstPosRot.z * 0.27);
+                wp.x += gust * bend * uWindStrength;
+                wp.z += cos(uTime * 1.7 + aInstPosRot.z * 0.31) * bend * uWindStrength * 0.65;
+            }
             vec3 rn = vec3(aNormal.x * c - aNormal.z * s, aNormal.y, aNormal.x * s + aNormal.z * c);
             vWorldPos = wp;
             vLocalPos = aPos;
             vNormal = normalize(rn);
             vColor = aInstColor;
             vUv = vec2(0.5, 0.5);
+            vLightSpacePos = uLightViewProj * vec4(wp, 1.0);
             gl_Position = uViewProj * vec4(wp, 1.0);
         }
     """
 
-    // 3. Photorealistic Atmospheric Sky Dome with Volumetric-Style Drifting Clouds & Solar Halo
+    // 3. Photorealistic Atmospheric Sky Dome with Drifting Volumetric-Style Clouds & Solar Halo
     const val SKY_VERT = """#version 300 es
         precision highp float;
         layout(location = 0) in vec3 aPos;
@@ -562,30 +641,24 @@ object GlShaders {
             vec3 sun = normalize(uSunDir);
             float h = clamp(d.y, 0.0, 1.0);
 
-            // Rayleigh-inspired zenith-to-horizon atmospheric gradient
             vec3 sky = mix(uSkyHorizon, uSkyTop, pow(h, 0.52));
-            // Subtle horizon haze band
             float horizGlow = exp(-abs(d.y) * 9.5);
             sky = mix(sky, uSkyHorizon * 1.12, horizGlow * 0.42);
 
-            // Mie Forward Sun Scattering + Crisp Solar Disc
             float sunDot = max(dot(d, sun), 0.0);
             sky += uSunColor * pow(sunDot, 5.0) * 0.22;
             sky += uSunColor * pow(sunDot, 42.0) * 0.55;
             float sunDisc = smoothstep(0.9986, 0.9995, sunDot);
             sky += uSunColor * sunDisc * 3.2;
 
-            // Volumetric-style layered drifting cumulus cloud deck
             if (d.y > 0.025) {
                 vec2 cloudUv = d.xz / (d.y + 0.18) * 1.45 + vec2(uTime * 0.0085, uTime * 0.0042);
                 float c1 = cloudFbm(cloudUv);
                 float c2 = cloudFbm(cloudUv * 2.15 + vec2(-uTime * 0.004, 11.3));
                 float density = smoothstep(0.46, 0.78, c1 * 0.76 + c2 * 0.24);
-                // Distance horizon fade for smooth cloud horizon blending
                 float horizonFade = smoothstep(0.025, 0.24, d.y);
                 density *= horizonFade * 0.88;
 
-                // Lit top/edge vs shadowed base using offset sample toward sun
                 vec2 sunOffset = normalize(sun.xz + vec2(0.0001)) * 0.14;
                 float cLit = cloudFbm(cloudUv + sunOffset);
                 float lightDiff = clamp((c1 - cLit) * 2.4 + 0.55, 0.0, 1.0);
@@ -597,7 +670,6 @@ object GlShaders {
                 sky = mix(sky, cloudCol, density);
             }
 
-            // Crisp pinpoint stars on clear tactical night sky
             if (uIsNight > 0.5 && d.y > 0.08) {
                 vec2 starUv = floor(d.xz / (d.y + 0.25) * 160.0);
                 float sVal = hash21(starUv);
@@ -609,7 +681,7 @@ object GlShaders {
         }
     """
 
-    // 4. Fullscreen Textured Lobby Backdrop Shader (with subtle cinema vignette & bottom ground fade)
+    // 4. Fullscreen Textured Lobby Backdrop Shader
     const val BG_VERT = """#version 300 es
         precision highp float;
         layout(location = 0) in vec3 aPos;
@@ -636,7 +708,7 @@ object GlShaders {
         }
     """
 
-    // 5. Realistic Animated Ocean Water, Storm Wall, Soft Ground Contact Shadows & FX Shader
+    // 5. Realistic Reflective Ocean Water, Storm Wall, Soft Ground Contact Shadows & FX Shader
     const val FX_VERT = """#version 300 es
         precision highp float;
         layout(location = 0) in vec3 aPos;
@@ -700,58 +772,56 @@ object GlShaders {
         void main() {
             vec4 col = uColor;
             if (uMode == 1) {
-                // Realistic Electric Blue Zone Storm Curtain
                 float pulse = 0.5 + 0.5 * sin(vWorldPos.y * 0.18 - uTime * 3.8 + sin(vWorldPos.x * 0.04 + vWorldPos.z * 0.04) * 2.0);
                 float grid = smoothstep(0.92, 1.0, abs(sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.35))) * 0.18;
                 float edge = smoothstep(0.0, 12.0, vWorldPos.y + 8.0);
-                col.rgb = mix(vec3(0.10, 0.36, 0.88), vec3(0.38, 0.72, 1.0), pulse * 0.60 + grid);
+                col.rgb = mix(vec3(0.06, 0.42, 0.88), vec3(0.28, 0.82, 1.0), pulse * 0.60 + grid);
                 col.a = (0.22 + pulse * 0.16 + grid) * (1.0 - smoothstep(140.0, 240.0, vWorldPos.y)) * (0.4 + 0.6 * edge);
             } else if (uMode == 2) {
-                // Realistic Reflective Ocean & Lake Water with Multi-Wave Normals, Sky Fresnel & Sun Glitter
                 vec2 wp = vWorldPos.xz;
-                float w1 = sin(wp.x * 0.16 + uTime * 1.35 + wp.y * 0.08);
-                float w2 = cos(wp.y * 0.21 - uTime * 1.10 + wp.x * 0.11);
-                float w3 = wNoise(wp * 0.38 + vec2(uTime * 0.45, -uTime * 0.32));
-                float w4 = wNoise(wp * 1.15 - vec2(uTime * 0.65, uTime * 0.52));
+                float w1 = sin(wp.x * 0.15 + uTime * 1.35 + wp.y * 0.09);
+                float w2 = cos(wp.y * 0.22 - uTime * 1.15 + wp.x * 0.12);
+                float w3 = wNoise(wp * 0.36 + vec2(uTime * 0.45, -uTime * 0.30));
+                float w4 = wNoise(wp * 1.18 - vec2(uTime * 0.68, uTime * 0.50));
+                float w5 = wNoise(wp * 2.85 + vec2(-uTime * 0.85, uTime * 0.62));
 
                 vec3 wn = normalize(vec3(
-                    (w1 * 0.09 + (w3 - 0.5) * 0.14 + (w4 - 0.5) * 0.08),
+                    (w1 * 0.09 + (w3 - 0.5) * 0.14 + (w4 - 0.5) * 0.09 + (w5 - 0.5) * 0.05),
                     1.0,
-                    (w2 * 0.09 + (w4 - 0.5) * 0.14 - (w3 - 0.5) * 0.08)
+                    (w2 * 0.09 + (w4 - 0.5) * 0.14 - (w3 - 0.5) * 0.09 + (w5 - 0.5) * 0.05)
                 ));
                 vec3 viewDir = normalize(uCamPos - vWorldPos);
                 vec3 sun = normalize(uSunDir);
                 vec3 refl = reflect(-viewDir, wn);
 
-                // Fresnel reflection (Schlick)
-                float fres = 0.04 + 0.96 * pow(1.0 - max(dot(wn, viewDir), 0.0), 4.2);
-                vec3 skyRefl = mix(uSkyHorizon, uSkyTop, clamp(refl.y * 0.75 + 0.15, 0.0, 1.0));
+                float fres = 0.04 + 0.96 * pow(1.0 - max(dot(wn, viewDir), 0.0), 4.4);
+                vec3 skyRefl = mix(uSkyHorizon, uSkyTop, clamp(refl.y * 0.78 + 0.14, 0.0, 1.0));
 
-                // Deep coastal ocean absorption + turquoise shallow tint
-                vec3 deepCol = vec3(0.025, 0.11, 0.19);
-                vec3 shallowCol = vec3(0.05, 0.24, 0.31);
-                vec3 waterBody = mix(deepCol, shallowCol, clamp(0.35 + 0.35 * w3, 0.0, 1.0));
+                vec3 deepCol = vec3(0.020, 0.10, 0.18);
+                vec3 shallowCol = vec3(0.045, 0.26, 0.33);
+                float waveCrest = clamp(0.42 + 0.35 * w3 + 0.18 * (w1 * w2), 0.0, 1.0);
+                vec3 waterBody = mix(deepCol, shallowCol, waveCrest);
 
-                // Crisp sparkling sunlight reflection on wave crests
+                // Subsurface turquoise sunlight scatter through wave crests
+                float crestSss = pow(max(dot(viewDir, -sun), 0.0), 3.0) * smoothstep(0.45, 0.92, waveCrest);
+                waterBody += vec3(0.03, 0.22, 0.24) * crestSss * 0.65;
+
                 vec3 halfV = normalize(sun + viewDir);
-                float glitter = pow(max(dot(wn, halfV), 0.0), 190.0) * 1.85;
-                float broadSpec = pow(max(dot(wn, halfV), 0.0), 28.0) * 0.28;
+                float glitter = pow(max(dot(wn, halfV), 0.0), 220.0) * 2.15;
+                float broadSpec = pow(max(dot(wn, halfV), 0.0), 30.0) * 0.30;
+                float foam = smoothstep(0.75, 0.93, w3 * 0.45 + w4 * 0.35 + w5 * 0.20) * 0.28;
 
-                // Subtle whitecap foam flecks on high ripples
-                float foam = smoothstep(0.76, 0.94, w3 * 0.55 + w4 * 0.45) * 0.24;
-
-                vec3 waterRgb = mix(waterBody, skyRefl, clamp(fres * 0.85, 0.0, 0.88))
+                vec3 waterRgb = mix(waterBody, skyRefl, clamp(fres * 0.86, 0.0, 0.90))
                               + uSunColor * (glitter + broadSpec)
-                              + vec3(0.86, 0.92, 0.96) * foam;
+                              + vec3(0.88, 0.94, 0.98) * foam;
 
                 float dist = length(vWorldPos - uCamPos);
-                float fog = clamp((dist - uFogMaxDist * 0.26) / (uFogMaxDist * 0.74), 0.0, 1.0);
+                float fog = clamp((dist - uFogMaxDist * 0.24) / (uFogMaxDist * 0.76), 0.0, 1.0);
                 waterRgb = mix(waterRgb, uFogColor, fog * fog);
                 col.rgb = acesFilm(waterRgb * 1.08);
-                col.a = clamp(0.80 + fres * 0.18, 0.80, 0.96);
+                col.a = clamp(0.82 + fres * 0.16, 0.82, 0.97);
             } else if (uMode == 3) {
-                // Soft Grounded Contact Shadow Decal (Ambient Occlusion beneath Soldiers, Vehicles & Props)
-                vec2 p = vLocalPos.xz * 2.0; // [-1..1]
+                vec2 p = vLocalPos.xz * 2.0;
                 float r2 = dot(p, p);
                 float soft = exp(-r2 * 2.8) * smoothstep(1.0, 0.18, sqrt(r2));
                 col.rgb = uColor.rgb;

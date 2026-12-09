@@ -156,8 +156,8 @@ class MatchEngine(
             name = saveData.playerName.ifBlank { "OPERATIVE" },
             isHuman = true,
             personality = BotPersonality.AGGRESSIVE,
-            skinPrimaryRgb = skin?.primaryRgb ?: floatArrayOf(0.91f, 0.89f, 0.84f),
-            skinAccentRgb = skin?.accentRgb ?: floatArrayOf(0.72f, 0.11f, 0.14f),
+            skinPrimaryRgb = skin?.primaryRgb ?: floatArrayOf(0.28f, 0.32f, 0.29f),
+            skinAccentRgb = skin?.accentRgb ?: floatArrayOf(0.14f, 0.68f, 0.78f),
             parachuteRgb = chute?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f),
             trailRgb = trail?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f)
         ).apply {
@@ -389,11 +389,11 @@ class MatchEngine(
     private fun updateHumanInput(dt: Float) {
         if (!human.alive) return
 
-        // Look rotation (touch + gyro + mouse)
+        // Look rotation (touch + gyro + mouse) — right-handed OpenGL: decreasing yaw turns RIGHT, increasing yaw turns LEFT
         input.consumeLookDelta(lookScratch)
-        val sens = settings.lookSensitivity * (if (human.isAiming && human.activeWeapon()?.hasScope == true) 0.42f else 1f)
+        val sens = settings.lookSensitivity * (if (human.isAiming && human.activeWeapon()?.hasScope == true) 0.40f else if (human.isAiming) 0.68f else 1f)
         val inv = if (settings.invertY) -1f else 1f
-        human.yaw += lookScratch[0] * sens
+        human.yaw -= lookScratch[0] * sens
         human.pitch = (human.pitch + lookScratch[1] * sens * inv).coerceIn(-1.15f, 1.15f)
 
         // Optional Aim Assist: gently magnetize crosshair toward visible nearby enemy when aiming/firing
@@ -444,19 +444,22 @@ class MatchEngine(
             }
         }
 
-        // Movement inputs
+        // Movement inputs (Right-handed basis: forward=(sin yaw, cos yaw), screen-right = forward x up = (-cos yaw, sin yaw))
         val mx = input.effectiveMoveX()
         val my = input.effectiveMoveY()
         val fwdX = sin(human.yaw)
         val fwdZ = cos(human.yaw)
-        val rightX = cos(human.yaw)
-        val rightZ = -sin(human.yaw)
+        val rightX = -cos(human.yaw)
+        val rightZ = sin(human.yaw)
 
         // Freefall & Parachute steering
         if (human.dropPhase == DropPhase.FREEFALL || human.dropPhase == DropPhase.PARACHUTE) {
             val steerSpd = if (human.dropPhase == DropPhase.FREEFALL) 24f else 15f
-            human.vx = (fwdX * my + rightX * mx) * steerSpd
-            human.vz = (fwdZ * my + rightZ * mx) * steerSpd
+            val targetVx = (fwdX * my + rightX * mx) * steerSpd
+            val targetVz = (fwdZ * my + rightZ * mx) * steerSpd
+            val airLerp = (dt * 6f).coerceAtMost(1f)
+            human.vx += (targetVx - human.vx) * airLerp
+            human.vz += (targetVz - human.vz) * airLerp
             return
         }
 
@@ -473,7 +476,7 @@ class MatchEngine(
                 }
                 if (abs(veh.speed) > 0.6f) {
                     val turnSign = if (veh.speed >= 0f) 1f else -1f
-                    veh.yaw += mx * 2.1f * turnSign * dt
+                    veh.yaw -= mx * 2.15f * turnSign * dt
                 }
                 if (input.vehicleOrMeleePressed.getAndSet(false) || input.jumpPressed.getAndSet(false)) {
                     exitVehicle(human)
@@ -484,7 +487,10 @@ class MatchEngine(
             }
         }
 
-        // Aiming / ADS
+        // Aiming / ADS (auto-unscope cleanly when reloading or healing)
+        if (human.reloading || human.healingType != null) {
+            input.aimHeld = false
+        }
         human.isAiming = input.aimHeld && human.healingType == null
 
         // Crouch & Sprint-Slide
@@ -499,17 +505,18 @@ class MatchEngine(
             }
         }
 
-        // Sprint & stamina
-        val wantsSprint = (input.sprintHeld || input.sprintLocked) && my > 0.35f && !human.isCrouching && !human.isAiming && !human.isSwimming
+        // Sprint & stamina (pushing joystick full forward naturally triggers sprint like PUBG Mobile)
+        val autoStickSprint = my > 0.86f && abs(mx) < 0.45f
+        val wantsSprint = (input.sprintHeld || input.sprintLocked || autoStickSprint) && my > 0.35f && !human.isCrouching && !human.isAiming && !human.isSwimming
         if (wantsSprint && human.stamina > 2f) {
             human.isSprinting = true
-            human.stamina = (human.stamina - 18f * dt).coerceAtLeast(0f)
+            human.stamina = (human.stamina - 16f * dt).coerceAtLeast(0f)
         } else {
             human.isSprinting = false
-            human.stamina = (human.stamina + 22f * dt).coerceAtMost(WorldConfig.MAX_STAMINA)
+            human.stamina = (human.stamina + 24f * dt).coerceAtMost(WorldConfig.MAX_STAMINA)
         }
 
-        // Ground movement vector
+        // Ground movement vector with tactile, grounded acceleration & stopping inertia
         val biome = world.terrain.getBiome(human.x, human.z)
         var speed = WorldConfig.BASE_MOVE_SPEED * biome.speedMod
         if (human.speedBoostTimer > 0f) speed *= 1.24f
@@ -528,13 +535,18 @@ class MatchEngine(
         val dirX = if (human.isSliding) fwdX else (fwdX * my + rightX * mx)
         val dirZ = if (human.isSliding) fwdZ else (fwdZ * my + rightZ * mx)
         val len = sqrt(dirX * dirX + dirZ * dirZ)
+        val accelRate = if (human.grounded) 16f else 5.5f
+        val blend = (dt * accelRate).coerceAtMost(1f)
         if (len > 0.01f) {
             val norm = min(1f, len)
-            human.vx = (dirX / len) * speed * norm
-            human.vz = (dirZ / len) * speed * norm
+            val targetVx = (dirX / len) * speed * norm
+            val targetVz = (dirZ / len) * speed * norm
+            human.vx += (targetVx - human.vx) * blend
+            human.vz += (targetVz - human.vz) * blend
         } else {
-            human.vx *= (1f - (dt * 12f).coerceAtMost(0.95f))
-            human.vz *= (1f - (dt * 12f).coerceAtMost(0.95f))
+            val decel = (1f - (dt * 15f).coerceAtMost(0.95f))
+            human.vx *= decel
+            human.vz *= decel
         }
 
         // Jump / Vault
@@ -738,15 +750,36 @@ class MatchEngine(
         // Bush concealment
         a.isHiddenInBush = world.isInsideBush(a.x, a.z)
 
-        // Animation walk cycle & surface footsteps
+        // Animation walk cycle, surface footsteps & realistic boot dust / water splashes
         val moveStep = sqrt((a.x - prevX) * (a.x - prevX) + (a.z - prevZ) * (a.z - prevZ))
         if (a.isHuman) humanDistanceTraveled += moveStep
         if (moveStep > 0.005f) {
             a.animTime += dt * (if (a.isSprinting) 11f else 7.5f)
             a.footstepAccum += moveStep
-            if (a.isHuman && a.grounded && a.footstepAccum >= 2.3f) {
+            val stepInterval = if (a.isSliding) 0.75f else 2.25f
+            if (a.grounded && a.footstepAccum >= stepInterval) {
                 a.footstepAccum = 0f
-                audio.playFootstep(world.terrain.getBiome(a.x, a.z), res.indoor)
+                val stepBiome = world.terrain.getBiome(a.x, a.z)
+                if (a.isHuman) {
+                    audio.playFootstep(stepBiome, res.indoor)
+                }
+                // Spawn subtle realistic dust/snow/water kick-up when sprinting, sliding, or wading
+                if (a.isSwimming) {
+                    pools.spawnParticle(
+                        a.x + (rng.nextFloat() - 0.5f) * 0.4f, WorldConfig.WATER_LEVEL + 0.08f, a.z + (rng.nextFloat() - 0.5f) * 0.4f,
+                        (rng.nextFloat() - 0.5f) * 1.4f, 1.35f + rng.nextFloat() * 0.8f, (rng.nextFloat() - 0.5f) * 1.4f,
+                        0.82f, 0.90f, 0.96f, 0.24f, 0.42f, 4.5f, isSmoke = true
+                    )
+                } else if ((a.isSprinting || a.isSliding) && !res.indoor) {
+                    val dr = if (stepBiome == Biome.SNOW) 0.88f else if (stepBiome == Biome.DESERT) 0.74f else 0.56f
+                    val dg = if (stepBiome == Biome.SNOW) 0.91f else if (stepBiome == Biome.DESERT) 0.64f else 0.50f
+                    val db = if (stepBiome == Biome.SNOW) 0.95f else if (stepBiome == Biome.DESERT) 0.46f else 0.40f
+                    pools.spawnParticle(
+                        a.x + (rng.nextFloat() - 0.5f) * 0.35f, a.y + 0.08f, a.z + (rng.nextFloat() - 0.5f) * 0.35f,
+                        -a.vx * 0.14f + (rng.nextFloat() - 0.5f) * 0.6f, 0.65f + rng.nextFloat() * 0.55f, -a.vz * 0.14f + (rng.nextFloat() - 0.5f) * 0.6f,
+                        dr, dg, db, if (a.isSliding) 0.48f else 0.30f, 0.55f, 1.2f, isSmoke = true
+                    )
+                }
             }
         }
     }
@@ -761,6 +794,16 @@ class MatchEngine(
                 val ny = world.terrain.getHeight(nx, nz)
                 if (ny > WorldConfig.WATER_LEVEL - 0.5f) {
                     v.x = nx; v.z = nz; v.y = ny
+                    // Rear tire dust plume at high speed
+                    if (abs(v.speed) > 8f && rng.nextFloat() < dt * 16f) {
+                        val backX = v.x - sin(v.yaw) * 2.1f
+                        val backZ = v.z - cos(v.yaw) * 2.1f
+                        pools.spawnParticle(
+                            backX + (rng.nextFloat() - 0.5f) * 1.4f, v.y + 0.18f, backZ + (rng.nextFloat() - 0.5f) * 1.4f,
+                            (rng.nextFloat() - 0.5f) * 1.2f, 0.85f + rng.nextFloat() * 0.6f, (rng.nextFloat() - 0.5f) * 1.2f,
+                            0.62f, 0.56f, 0.46f, 0.62f, 0.65f, 0.6f, isSmoke = true
+                        )
+                    }
                 } else {
                     v.speed *= -0.3f
                 }
@@ -917,9 +960,9 @@ class MatchEngine(
         if (!w.isSilenced) {
             pools.spawnParticle(eyeX + sin(aimYaw) * 0.6f, eyeY - 0.08f, eyeZ + cos(aimYaw) * 0.6f, 0f, 0.5f, 0f, 1.0f, 0.85f, 0.35f, 0.42f, 0.07f, 0f)
         }
-        // Shell casing ejection
-        val rightX = cos(aimYaw)
-        val rightZ = -sin(aimYaw)
+        // Shell casing ejection (right side of receiver in right-handed OpenGL basis)
+        val rightX = -cos(aimYaw)
+        val rightZ = sin(aimYaw)
         pools.spawnParticle(
             eyeX + rightX * 0.25f, eyeY - 0.12f, eyeZ + rightZ * 0.25f,
             rightX * (2.2f + rng.nextFloat()), 2.4f + rng.nextFloat(), rightZ * (2.2f + rng.nextFloat()),
