@@ -14,11 +14,24 @@
   - Full-screen 360° rotatable 3D Lobby Studio with zoom, armor preview, and weapon stance selector.
 - **Complete Battle Royale Gameplay**: C-130 turboprop drop plane, skydiving & parachuting, vehicles, A1–H8 tactical grid minimap with waypoint pins, 10 weapon classes, scopes, grenades, closing blue zone, and local DataStore progression save.
 
-## Download & Build from GitHub
+## Automated APK Builds via GitHub Actions
+
+This repository includes a ready-to-run GitHub Actions workflow (`.github/workflows/build-apk.yml`) that builds `ZoneZero-debug.apk` automatically on every push to `main`/`master`, on pull requests, or manually on demand.
+
+### Download the Built APK from GitHub
+1. Push this project to your GitHub repository.
+2. Open the **Actions** tab in your GitHub repository and select **Build Zone Zero APK**.
+3. Click the latest completed workflow run (or click **Run workflow** to trigger a build manually).
+4. Scroll down to **Artifacts** and download **ZoneZero-debug-apk** (contains `ZoneZero-debug.apk`).
+5. Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) to also publish the APK automatically under **GitHub Releases**.
+
+*(Optional)* To run a signed **Release** build from **Actions → Run workflow → `release`**, add `KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **Settings → Secrets and variables → Actions**.
+
+## Local Build from Source
 
 ### Prerequisites
 - **Android Studio** (Ladybug or newer) with Android SDK 36 installed
-- **JDK 17+** (Gradle compiles with Java 11 source/target compatibility)
+- **JDK 21** (Gradle 9.3+ runtime)
 
 ### Clone & Build
 ```bash
