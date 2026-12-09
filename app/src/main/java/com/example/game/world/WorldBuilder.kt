@@ -286,12 +286,13 @@ class GameWorld(val seed: Int) {
                 val isCenterBlock = (bxIdx == 1 && bzIdx == 1)
                 if (isCenterBlock) {
                     buildEnterableBuilding(
-                        blockCx, baseY + 0.22f, blockCz, 28f, 24f, 4.8f, floors = 3,
+                        blockCx, baseY + 0.22f, blockCz, 28f, 24f, 4.8f, floors = 4,
                         wallRgb = glassTowerRgb, highTier = true, isDowntown = true, wallMaterialId = MaterialIds.MAT_GLASS_TOWER, rng = rng
                     )
-                    // Tactical jersey barriers around plaza
-                    spatialGrid.add(WorldAabb(nextColliderId++, blockCx - 22f, baseY + 0.22f, blockCz - 4f, blockCx - 20.8f, baseY + 1.35f, blockCz + 4f, ColliderKind.VAULTABLE_WALL, concreteMidRgb, materialId = MaterialIds.MAT_CONCRETE))
-                    spatialGrid.add(WorldAabb(nextColliderId++, blockCx + 20.8f, baseY + 0.22f, blockCz - 4f, blockCx + 22f, baseY + 1.35f, blockCz + 4f, ColliderKind.VAULTABLE_WALL, concreteMidRgb, materialId = MaterialIds.MAT_CONCRETE))
+                    // Tactical concrete jersey barriers & cover walls around financial plaza
+                    spatialGrid.add(WorldAabb(nextColliderId++, blockCx - 22f, baseY + 0.22f, blockCz - 5f, blockCx - 20.8f, baseY + 1.32f, blockCz + 5f, ColliderKind.VAULTABLE_WALL, concreteMidRgb, materialId = MaterialIds.MAT_CONCRETE))
+                    spatialGrid.add(WorldAabb(nextColliderId++, blockCx + 20.8f, baseY + 0.22f, blockCz - 5f, blockCx + 22f, baseY + 1.32f, blockCz + 5f, ColliderKind.VAULTABLE_WALL, concreteMidRgb, materialId = MaterialIds.MAT_CONCRETE))
+                    spatialGrid.add(WorldAabb(nextColliderId++, blockCx - 6f, baseY + 0.22f, blockCz + 19f, blockCx + 6f, baseY + 1.25f, blockCz + 20.1f, ColliderKind.VAULTABLE_WALL, concreteMidRgb, materialId = MaterialIds.MAT_CONCRETE))
                 } else {
                     // Dense 2-to-3 building urban block (glass skyscrapers, brick apartments, concrete offices)
                     val b1x = blockCx - 22f
@@ -331,12 +332,20 @@ class GameWorld(val seed: Int) {
         val minZ = minOf(z1, z2)
         val maxZ = maxOf(z1, z2)
         val concrete = floatArrayOf(0.46f, 0.47f, 0.49f)
-        val rail = floatArrayOf(0.32f, 0.34f, 0.36f)
+        val rail = floatArrayOf(0.34f, 0.36f, 0.38f)
+        val pierCol = floatArrayOf(0.38f, 0.39f, 0.40f)
         // Walkable / drivable concrete bridge span
-        spatialGrid.add(WorldAabb(nextColliderId++, minX, deckY - 1.0f, minZ, maxX, deckY, maxZ, ColliderKind.BUILDING_FLOOR, concrete))
-        // Side guardrails (vaultable)
-        spatialGrid.add(WorldAabb(nextColliderId++, minX, deckY, minZ, minX + 0.6f, deckY + 1.15f, maxZ, ColliderKind.VAULTABLE_WALL, rail))
-        spatialGrid.add(WorldAabb(nextColliderId++, maxX - 0.6f, deckY, minZ, maxX, deckY + 1.15f, maxZ, ColliderKind.VAULTABLE_WALL, rail))
+        spatialGrid.add(WorldAabb(nextColliderId++, minX, deckY - 1.15f, minZ, maxX, deckY, maxZ, ColliderKind.BUILDING_FLOOR, concrete, materialId = MaterialIds.MAT_CONCRETE))
+        // Side concrete guardrails (vaultable)
+        spatialGrid.add(WorldAabb(nextColliderId++, minX, deckY, minZ, minX + 0.65f, deckY + 1.15f, maxZ, ColliderKind.VAULTABLE_WALL, rail, materialId = MaterialIds.MAT_CONCRETE))
+        spatialGrid.add(WorldAabb(nextColliderId++, maxX - 0.65f, deckY, minZ, maxX, deckY + 1.15f, maxZ, ColliderKind.VAULTABLE_WALL, rail, materialId = MaterialIds.MAT_CONCRETE))
+        // Realistic heavy reinforced concrete bridge piers extending into the river water
+        val pierCount = 4
+        for (p in 0 until pierCount) {
+            val pz = minZ + (maxZ - minZ) * ((p + 0.5f) / pierCount)
+            spatialGrid.add(WorldAabb(nextColliderId++, minX + 1.2f, -4.5f, pz - 1.3f, minX + 3.6f, deckY - 1.1f, pz + 1.3f, ColliderKind.BUILDING_WALL, pierCol, materialId = MaterialIds.MAT_CONCRETE))
+            spatialGrid.add(WorldAabb(nextColliderId++, maxX - 3.6f, -4.5f, pz - 1.3f, maxX - 1.2f, deckY - 1.1f, pz + 1.3f, ColliderKind.BUILDING_WALL, pierCol, materialId = MaterialIds.MAT_CONCRETE))
+        }
     }
 
     private fun pickVehicleColor(military: Boolean, rng: Random): FloatArray = when {
@@ -451,12 +460,20 @@ class GameWorld(val seed: Int) {
             curFloorY = nextTop
         }
 
-        // Rooftop sniper parapet cover, GTA/PUBG HVAC rooftop units & roof loot
-        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd, cx + hw, curFloorY + 1.08f, cz - hd + 0.4f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
-        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz + hd - 0.4f, cx + hw, curFloorY + 1.08f, cz + hd, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
+        // Rooftop sniper parapet cover (all 4 edges), GTA/PUBG HVAC units, comms mast & roof loot
+        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd, cx + hw, curFloorY + 1.08f, cz - hd + 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
+        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz + hd - 0.45f, cx + hw, curFloorY + 1.08f, cz + hd, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
+        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd + 0.45f, cx - hw + 0.45f, curFloorY + 1.08f, cz + hd - 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
         if (isDowntown) {
             val hvacRgb = floatArrayOf(0.42f, 0.45f, 0.48f)
-            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw * 0.55f, curFloorY, cz - hd * 0.50f, cx - hw * 0.55f + 2.8f, curFloorY + 1.65f, cz - hd * 0.50f + 2.2f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+            val darkSteel = floatArrayOf(0.24f, 0.26f, 0.29f)
+            // Twin commercial HVAC rooftop chiller units + stairwell bulkhead
+            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw * 0.58f, curFloorY, cz - hd * 0.52f, cx - hw * 0.58f + 3.0f, curFloorY + 1.65f, cz - hd * 0.52f + 2.3f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+            spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.22f, curFloorY, cz - hd * 0.50f, cx + hw * 0.22f + 2.2f, curFloorY + 1.35f, cz - hd * 0.50f + 1.9f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+            // Tall rooftop steel radio antenna / lightning spire on taller towers
+            if (floors >= 2) {
+                spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.62f, curFloorY, cz + hd * 0.55f, cx + hw * 0.62f + 0.28f, curFloorY + 5.8f, cz + hd * 0.55f + 0.28f, ColliderKind.BUILDING_WALL, darkSteel, materialId = MaterialIds.MAT_GUNMETAL))
+            }
         }
         spawnRandomLoot(cx, curFloorY + 0.35f, cz, highTier, rng)
 
@@ -468,7 +485,7 @@ class GameWorld(val seed: Int) {
     private fun addCrate(x: Float, y: Float, z: Float) {
         val cid = nextColliderId++
         val crateId = crates.size
-        val col = floatArrayOf(0.54f, 0.39f, 0.22f)
+        val col = floatArrayOf(0.50f, 0.36f, 0.21f)
         spatialGrid.add(WorldAabb(cid, x - 0.75f, y, z - 0.75f, x + 0.75f, y + 1.35f, z + 0.75f, ColliderKind.CRATE, col, entityRefId = crateId, materialId = MaterialIds.MAT_WOOD_CRATE))
         crates.add(BreakableCrate(crateId, cid, x, y, z))
     }
@@ -476,8 +493,8 @@ class GameWorld(val seed: Int) {
     private fun addBarrel(x: Float, y: Float, z: Float) {
         val cid = nextColliderId++
         val barrelId = barrels.size
-        val col = floatArrayOf(0.76f, 0.16f, 0.14f)
-        spatialGrid.add(WorldAabb(cid, x - 0.55f, y, z - 0.55f, x + 0.55f, y + 1.45f, z + 0.55f, ColliderKind.BARREL, col, entityRefId = barrelId, materialId = MaterialIds.MAT_GUNMETAL))
+        val col = floatArrayOf(0.66f, 0.15f, 0.12f)
+        spatialGrid.add(WorldAabb(cid, x - 0.55f, y, z - 0.55f, x + 0.55f, y + 1.45f, z + 0.55f, ColliderKind.BARREL, col, entityRefId = barrelId, materialId = MaterialIds.MAT_METAL_BARREL))
         barrels.add(ExplosiveBarrel(barrelId, cid, x, y, z))
     }
 

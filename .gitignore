@@ -1,6 +1,6 @@
 *.iml
-.gradle
-.kotlin
+.gradle/
+.kotlin/
 /local.properties
 /.idea/caches
 /.idea/libraries
@@ -9,10 +9,13 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+/build/
+app/build/
+.build-outputs/
+.aistudio/
+/captures/
+.externalNativeBuild/
+.cxx/
 local.properties
 .env
 debug.keystore

@@ -205,15 +205,31 @@ object MeshFactory {
                     ar, ag, ab
                 )
 
-                if (!seg.isDirt && s % 2 == 0) {
-                    val lw = 0.28f
-                    addQuad(
-                        ax - rx * lw, hA + 0.05f, az - rz * lw,
-                        ax + rx * lw, hA + 0.05f, az + rz * lw,
-                        bx + rx * lw, hB + 0.05f, bz + rz * lw,
-                        bx - rx * lw, hB + 0.05f, bz - rz * lw,
-                        0.88f, 0.74f, 0.18f
-                    )
+                // Outer crisp white highway edge lines on paved roads
+                if (!seg.isDirt) {
+                    val edgeOff = (halfW - 0.55f).coerceAtLeast(1.2f)
+                    val ew = 0.16f
+                    for (side in floatArrayOf(-1f, 1f)) {
+                        val off = edgeOff * side
+                        addQuad(
+                            ax + rx * (off - ew), hA + 0.045f, az + rz * (off - ew),
+                            ax + rx * (off + ew), hA + 0.045f, az + rz * (off + ew),
+                            bx + rx * (off + ew), hB + 0.045f, bz + rz * (off + ew),
+                            bx + rx * (off - ew), hB + 0.045f, bz + rz * (off - ew),
+                            0.78f, 0.78f, 0.76f
+                        )
+                    }
+                    // Yellow dashed center lane divider
+                    if (s % 2 == 0) {
+                        val lw = 0.22f
+                        addQuad(
+                            ax - rx * lw, hA + 0.05f, az - rz * lw,
+                            ax + rx * lw, hA + 0.05f, az + rz * lw,
+                            bx + rx * lw, hB + 0.05f, bz + rz * lw,
+                            bx - rx * lw, hB + 0.05f, bz - rz * lw,
+                            0.84f, 0.68f, 0.16f
+                        )
+                    }
                 }
             }
         }
@@ -831,5 +847,250 @@ object MeshFactory {
         )
         val idx = intArrayOf(0, 2, 1, 0, 3, 2)
         return uploadInterleaved(verts, idx)
+    }
+
+    /** Unit XZ horizontal quad ([-0.5..0.5]) for grounded soft contact shadow decals. */
+    fun createGroundQuadMesh(): GpuMesh {
+        val h = 0.5f
+        val verts = floatArrayOf(
+            -h, 0f, -h, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 0f,
+             h, 0f, -h, 0f, 1f, 0f, 1f, 1f, 1f, 1f, 0f,
+             h, 0f,  h, 0f, 1f, 0f, 1f, 1f, 1f, 1f, 1f,
+            -h, 0f,  h, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 1f
+        )
+        val idx = intArrayOf(0, 2, 1, 0, 3, 2)
+        return uploadInterleaved(verts, idx)
+    }
+
+    /** Realistic natural tree trunk with flared buttress roots, organic slight lean & bark taper. */
+    fun createTreeTrunkMesh(sides: Int = 10, stacks: Int = 6): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (st in 0..stacks) {
+            val t = st.toFloat() / stacks // 0=base (-0.5) .. 1=crown (+0.5)
+            val y = -0.5f + t
+            val rootFlare = exp(-t * 5.2f) * 0.42f
+            val baseR = 0.52f * (1f - t * 0.48f) + rootFlare * 0.45f
+            val leanX = sin(t * 2.1f) * 0.06f
+            val leanZ = cos(t * 1.7f) * 0.04f - 0.04f
+            for (sl in 0..sides) {
+                val u = sl.toFloat() / sides
+                val a = u * 2f * PI.toFloat()
+                val rootLobe = 1f + rootFlare * 0.35f * sin(a * 5f + 0.6f)
+                val r = baseR * rootLobe
+                val x = leanX + cos(a) * r
+                val z = leanZ + sin(a) * r
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, 1f - t))
+            }
+        }
+        val ring = sides + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until sides) {
+                val a = st * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(b); idx.add(c)
+                idx.add(b); idx.add(d); idx.add(c)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /** Multi-tiered realistic conifer / woodland tree canopy with irregular drooping bough ridges. */
+    fun createRealisticCanopyMesh(sides: Int = 12): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        val tiers = arrayOf(
+            // yBottom, yTop, baseRadius, topRadius, phaseOffset, lobes
+            floatArrayOf(-0.62f, -0.10f, 1.04f, 0.24f, 0.0f, 7f),
+            floatArrayOf(-0.24f,  0.24f, 0.86f, 0.20f, 1.1f, 6f),
+            floatArrayOf( 0.08f,  0.54f, 0.64f, 0.14f, 2.3f, 5f),
+            floatArrayOf( 0.36f,  0.76f, 0.38f, 0.01f, 0.7f, 5f)
+        )
+        for (tier in tiers) {
+            val yBot = tier[0]; val yTop = tier[1]
+            val rBot = tier[2]; val rTop = tier[3]
+            val ph = tier[4]; val lobes = tier[5]
+            val baseStart = verts.size / 11
+            // 3 vertical rings per tier: tucked underside -> flared bough rim -> upper taper
+            val ringY = floatArrayOf(yBot + 0.04f, yBot, (yBot + yTop) * 0.55f, yTop)
+            val ringR = floatArrayOf(rBot * 0.42f, rBot, rBot * 0.62f, rTop)
+            for (ri in 0..3) {
+                for (sl in 0..sides) {
+                    val u = sl.toFloat() / sides
+                    val a = u * 2f * PI.toFloat()
+                    val boughWave = if (ri == 1 || ri == 2) {
+                        1f + 0.16f * sin(a * lobes + ph) + 0.07f * cos(a * (lobes + 3f) - ph)
+                    } else 1f
+                    val droop = if (ri == 1) -0.055f * (0.5f + 0.5f * sin(a * lobes + ph)) else 0f
+                    val r = ringR[ri] * boughWave
+                    val x = cos(a) * r
+                    val z = sin(a) * r
+                    verts.addAll(listOf(x, ringY[ri] + droop, z, 0f, 1f, 0f, 1f, 1f, 1f, u, ri / 3f))
+                }
+            }
+            val stride = sides + 1
+            for (ri in 0 until 3) {
+                for (sl in 0 until sides) {
+                    val a = baseStart + ri * stride + sl
+                    val b = a + 1
+                    val c = a + stride
+                    val d = c + 1
+                    idx.add(a); idx.add(b); idx.add(c)
+                    idx.add(b); idx.add(d); idx.add(c)
+                }
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /** Sculpted craggy faceted granite boulder mesh with natural ledges and stratified ridges. */
+    fun createCraggyRockMesh(stacks: Int = 8, slices: Int = 11): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks
+            val phi = v * PI.toFloat()
+            val ny = cos(phi)
+            val sinP = sin(phi)
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = u * 2f * PI.toFloat()
+                val nx = sin(theta) * sinP
+                val nz = cos(theta) * sinP
+                // Layered deterministic granite crag displacement
+                val crag1 = sin(nx * 4.3f + ny * 2.9f) * cos(nz * 3.7f - ny * 2.1f) * 0.14f
+                val crag2 = sin(nx * 7.8f - nz * 6.4f + ny * 5.2f) * 0.06f
+                val flatBase = if (ny < -0.35f) 0.72f else 1.0f
+                val rad = (0.48f + crag1 + crag2) * flatBase
+                val x = nx * rad * 1.12f
+                val y = ny * rad * 0.88f
+                val z = nz * rad * 1.04f
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /** Multi-clump organic woodland shrub / concealment bush mesh. */
+    fun createFoliageBushMesh(): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        val clumps = arrayOf(
+            // ox, oy, oz, rx, ry, rz
+            floatArrayOf(0.00f, 0.04f, 0.00f, 0.36f, 0.34f, 0.36f),
+            floatArrayOf(0.24f, -0.05f, 0.16f, 0.28f, 0.25f, 0.26f),
+            floatArrayOf(-0.24f, -0.06f, 0.14f, 0.27f, 0.24f, 0.28f),
+            floatArrayOf(0.16f, -0.06f, -0.22f, 0.26f, 0.23f, 0.27f),
+            floatArrayOf(-0.18f, -0.04f, -0.20f, 0.29f, 0.26f, 0.26f),
+            floatArrayOf(0.02f, 0.18f, -0.04f, 0.24f, 0.22f, 0.24f)
+        )
+        val stacks = 5
+        val slices = 8
+        for (cl in clumps) {
+            val baseStart = verts.size / 11
+            for (st in 0..stacks) {
+                val v = st.toFloat() / stacks
+                val phi = v * PI.toFloat()
+                val cy = cos(phi); val sp = sin(phi)
+                for (sl in 0..slices) {
+                    val u = sl.toFloat() / slices
+                    val theta = u * 2f * PI.toFloat()
+                    val jitter = 1f + 0.12f * sin(theta * 3f + phi * 4f + cl[0] * 10f)
+                    val x = cl[0] + sin(theta) * sp * cl[3] * jitter
+                    val y = cl[1] + cy * cl[4] * jitter
+                    val z = cl[2] + cos(theta) * sp * cl[5] * jitter
+                    verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+                }
+            }
+            val ring = slices + 1
+            for (st in 0 until stacks) {
+                for (sl in 0 until slices) {
+                    val a = baseStart + st * ring + sl
+                    val b = a + 1
+                    val c = a + ring
+                    val d = c + 1
+                    idx.add(a); idx.add(c); idx.add(b)
+                    idx.add(b); idx.add(c); idx.add(d)
+                }
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /** Realistic corrugated 55-gallon industrial steel fuel drum with rolled rims & twin center ribs. */
+    fun createOilDrumMesh(sides: Int = 18): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        // Profile (y, radius) from bottom -0.5 to top +0.5
+        val profile = arrayOf(
+            floatArrayOf(-0.50f, 0.44f),
+            floatArrayOf(-0.48f, 0.49f),
+            floatArrayOf(-0.45f, 0.46f),
+            floatArrayOf(-0.18f, 0.46f),
+            floatArrayOf(-0.15f, 0.50f),
+            floatArrayOf(-0.12f, 0.46f),
+            floatArrayOf( 0.12f, 0.46f),
+            floatArrayOf( 0.15f, 0.50f),
+            floatArrayOf( 0.18f, 0.46f),
+            floatArrayOf( 0.45f, 0.46f),
+            floatArrayOf( 0.48f, 0.49f),
+            floatArrayOf( 0.50f, 0.44f)
+        )
+        for (pi in profile.indices) {
+            val py = profile[pi][0]; val pr = profile[pi][1]
+            val v = pi.toFloat() / (profile.size - 1)
+            for (sl in 0..sides) {
+                val u = sl.toFloat() / sides
+                val a = u * 2f * PI.toFloat()
+                verts.addAll(listOf(cos(a) * pr, py, sin(a) * pr, 0f, 1f, 0f, 1f, 1f, 1f, u, 1f - v))
+            }
+        }
+        val ring = sides + 1
+        for (pi in 0 until profile.size - 1) {
+            for (sl in 0 until sides) {
+                val a = pi * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(b); idx.add(c)
+                idx.add(b); idx.add(d); idx.add(c)
+            }
+        }
+        // Top recessed lid cap
+        val topCenter = verts.size / 11
+        verts.addAll(listOf(0f, 0.47f, 0f, 0f, 1f, 0f, 1f, 1f, 1f, 0.5f, 0.5f))
+        val topRingStart = (profile.size - 1) * ring
+        for (sl in 0 until sides) {
+            idx.add(topCenter); idx.add(topRingStart + sl + 1); idx.add(topRingStart + sl)
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
     }
 }
