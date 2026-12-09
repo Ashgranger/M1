@@ -186,13 +186,13 @@ class BotAiController(
             val dx = other.x - bot.x
             val dz = other.z - bot.z
             val dSq = dx * dx + dz * dz
-            val maxVision = if (other.isHiddenInBush && other.isCrouching) 14f else 125f
+            val maxVision = if (other.isHiddenInBush && other.isCrouching) 12f else 88f
             if (dSq > maxVision * maxVision) continue
 
             val dist = sqrt(dSq).coerceAtLeast(0.1f)
             val dot = (dx * fwdX + dz * fwdZ) / dist
-            // Vision cone (~140 deg) or close proximity awareness
-            if (dot < -0.25f && dist > 18f) continue
+            // Vision cone (~125 deg) or close proximity awareness
+            if (dot < -0.10f && dist > 14f) continue
 
             // Line-of-sight raycast
             val dy = (other.y + 1.3f) - (bot.y + 1.4f)
@@ -347,8 +347,8 @@ class BotAiController(
                 val dist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.1f)
                 val targetYaw = atan2(dx, dz)
                 val targetPitch = atan2(dy, dist).coerceIn(-0.9f, 0.9f)
-                bot.yaw = lerpAngle(bot.yaw, targetYaw, (dt * 7.5f).coerceAtMost(1f))
-                bot.pitch = bot.pitch + (targetPitch - bot.pitch) * (dt * 7f).coerceAtMost(1f)
+                bot.yaw = lerpAngle(bot.yaw, targetYaw, (dt * 4.4f).coerceAtMost(1f))
+                bot.pitch = bot.pitch + (targetPitch - bot.pitch) * (dt * 4.2f).coerceAtMost(1f)
 
                 // Strafe / Chase / Retreat movement
                 bot.aiStrafeTimer -= dt
@@ -393,16 +393,16 @@ class BotAiController(
                                 bot.aiBurstPause -= dt
                             } else {
                                 if (bot.aiBurstRemaining <= 0) {
-                                    bot.aiBurstRemaining = if (dist > 45f) rng.nextInt(2, 5) else rng.nextInt(4, 9)
+                                    bot.aiBurstRemaining = if (dist > 40f) rng.nextInt(1, 3) else rng.nextInt(2, 5)
                                 }
-                                // Imperfect aim error scaled by rank difficulty
-                                val errDeg = (1f - bot.aiSkillAccuracy) * (if (isFar) 9.5f else 5.2f)
+                                // Human-like imperfect aim error scaled by rank difficulty
+                                val errDeg = 2.2f + (1f - bot.aiSkillAccuracy) * (if (isFar) 14.5f else 9.8f)
                                 val errYaw = (rng.nextFloat() * 2f - 1f) * Math.toRadians(errDeg.toDouble()).toFloat()
-                                val errPitch = (rng.nextFloat() * 2f - 1f) * Math.toRadians(errDeg.toDouble() * 0.65).toFloat()
+                                val errPitch = (rng.nextFloat() * 2f - 1f) * Math.toRadians(errDeg.toDouble() * 0.72).toFloat()
                                 engine.fireWeapon(bot, bot.yaw + errYaw, bot.pitch + errPitch)
                                 bot.aiBurstRemaining--
                                 if (bot.aiBurstRemaining <= 0) {
-                                    bot.aiBurstPause = 0.25f + (1f - bot.aiSkillAccuracy) * 0.55f
+                                    bot.aiBurstPause = 0.65f + (1f - bot.aiSkillAccuracy) * 0.95f
                                 }
                             }
                         }

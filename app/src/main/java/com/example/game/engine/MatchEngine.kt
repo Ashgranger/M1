@@ -162,10 +162,15 @@ class MatchEngine(
             trailRgb = trail?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f)
         ).apply {
             flashlightOn = timeOfDay.isNight
-            // Give starter Pistol + bandages so early combat feels responsive immediately on landing
-            weaponSlots[0] = WeaponInstance(WeaponClass.PISTOL, Rarity.COMMON)
+            // Fair starter combat loadout: Valkyrie AR + Pulse Pistol, 50 Shield, Lv.1 Vest & medical supplies
+            shield = 50f
+            armorLevel = 1
+            weaponSlots[0] = WeaponInstance(WeaponClass.ASSAULT_RIFLE, Rarity.COMMON)
+            weaponSlots[1] = WeaponInstance(WeaponClass.PISTOL, Rarity.COMMON)
+            ammoReserves[AmmoType.MEDIUM.ordinal] = 60
             ammoReserves[AmmoType.LIGHT.ordinal] = 30
-            consumables[ConsumableType.BANDAGE.ordinal] = 2
+            consumables[ConsumableType.BANDAGE.ordinal] = 3
+            consumables[ConsumableType.SMALL_SHIELD.ordinal] = 1
             grenades[GrenadeType.FRAG.ordinal] = 1
         }
         actors.add(human)
@@ -190,9 +195,9 @@ class MatchEngine(
                 planeJumpProgress = 0.14f + rng.nextFloat() * 0.72f
                 flashlightOn = timeOfDay.isNight
                 // Mixed lobby skill variance around player's rank tier
-                val variance = (rng.nextFloat() - 0.5f) * 0.24f
-                aiSkillAccuracy = (playerRank.botAccuracyScale + variance).coerceIn(0.28f, 0.96f)
-                aiReactionDelay = (playerRank.botReactionDelay + (rng.nextFloat() - 0.5f) * 0.18f).coerceIn(0.12f, 0.85f)
+                val variance = (rng.nextFloat() - 0.5f) * 0.20f
+                aiSkillAccuracy = (playerRank.botAccuracyScale + variance).coerceIn(0.16f, 0.80f)
+                aiReactionDelay = (playerRank.botReactionDelay + (rng.nextFloat() - 0.5f) * 0.24f).coerceIn(0.28f, 1.45f)
                 weaponSlots[0] = WeaponInstance(WeaponClass.PISTOL, Rarity.COMMON)
                 ammoReserves[AmmoType.LIGHT.ordinal] = 40
                 consumables[ConsumableType.BANDAGE.ordinal] = 2
@@ -614,7 +619,7 @@ class MatchEngine(
         val fwdY = sin(human.pitch)
         val fwdZ = cos(human.yaw) * cos(human.pitch)
         var bestActor: Actor? = null
-        var bestDot = 0.965f // ~15 deg cone
+        var bestDot = 0.945f // ~19 deg mobile-friendly assist cone
         for (i in 1 until actors.size) {
             val b = actors[i]
             if (!b.alive || b.dropPhase != DropPhase.LANDED) continue
@@ -622,7 +627,7 @@ class MatchEngine(
             val dy = (b.y + 1.25f) - (human.y + 1.55f)
             val dz = b.z - human.z
             val d = sqrt(dx * dx + dy * dy + dz * dz)
-            if (d > 140f || d < 1f) continue
+            if (d > 150f || d < 1f) continue
             val dot = (dx * fwdX + dy * fwdY + dz * fwdZ) / d
             if (dot > bestDot) {
                 bestDot = dot
@@ -638,8 +643,8 @@ class MatchEngine(
             var diffY = (targetYaw - human.yaw) % (2f * PI.toFloat())
             if (diffY > PI) diffY -= 2f * PI.toFloat()
             if (diffY < -PI) diffY += 2f * PI.toFloat()
-            human.yaw += diffY * (dt * 6.5f).coerceAtMost(0.35f)
-            human.pitch += (targetPitch - human.pitch) * (dt * 5.5f).coerceAtMost(0.30f)
+            human.yaw += diffY * (dt * 7.8f).coerceAtMost(0.42f)
+            human.pitch += (targetPitch - human.pitch) * (dt * 6.5f).coerceAtMost(0.36f)
         }
     }
 
@@ -1127,9 +1132,14 @@ class MatchEngine(
         if (!victim.alive) return
         victim.cancelHeal() // Healing cancels immediately when damaged!
 
-        // Armor & Helmet damage mitigation
-        val reduction = if (headshot) victim.helmetLevel * 0.12f else victim.armorLevel * 0.11f
-        val finalDmg = (rawDamage * (1f - reduction)).coerceAtLeast(1f)
+        // Armor & Helmet damage mitigation + fair bot-to-human damage scaling
+        val reduction = if (headshot) victim.helmetLevel * 0.14f else victim.armorLevel * 0.13f
+        val botVsHumanScale = if (victim.isHuman && attacker != null && !attacker.isHuman) {
+            // Prevent frustrating instant laser melts from bots while keeping fights tense
+            val base = 0.56f + (attacker.aiSkillAccuracy * 0.22f)
+            if (headshot) base * 0.72f else base
+        } else 1.0f
+        val finalDmg = (rawDamage * botVsHumanScale * (1f - reduction)).coerceAtLeast(1f)
         val hitShield = victim.shield > 0f
 
         var rem = finalDmg

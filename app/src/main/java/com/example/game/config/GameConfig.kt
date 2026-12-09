@@ -166,11 +166,11 @@ enum class ConsumableType(
     val speedBoostSeconds: Float = 0f,
     val maxCap: Float = 100f
 ) {
-    BANDAGE("Bandage", 2.2f, 25f, 0f, maxCap = 75f),
-    MEDKIT("Medkit", 4.5f, 100f, 0f, maxCap = 100f),
-    SMALL_SHIELD("Mini Shield", 1.8f, 0f, 25f, maxCap = 50f),
-    BIG_SHIELD("Shield Pot", 3.6f, 0f, 50f, maxCap = 100f),
-    ENERGY_DRINK("Volt Drink", 2.0f, 15f, 15f, speedBoostSeconds = 12f, maxCap = 100f)
+    BANDAGE("Bandage", 1.5f, 30f, 0f, maxCap = 85f),
+    MEDKIT("Medkit", 3.0f, 100f, 0f, maxCap = 100f),
+    SMALL_SHIELD("Mini Shield", 1.3f, 0f, 30f, maxCap = 60f),
+    BIG_SHIELD("Shield Pot", 2.5f, 0f, 50f, maxCap = 100f),
+    ENERGY_DRINK("Volt Drink", 1.5f, 20f, 20f, speedBoostSeconds = 12f, maxCap = 100f)
 }
 
 enum class GrenadeType(val label: String, val fuseTime: Float, val radius: Float) {
@@ -188,15 +188,15 @@ data class StormStage(
 )
 
 object StormConfig {
-    // 7 stages tuned for fast, exciting 5-7 minute matches
+    // 7 stages tuned for exciting, approachable matches with fair rotation time
     val STAGES = listOf(
-        StormStage(1, 22f, 34f, 640f, 1f),
-        StormStage(2, 18f, 32f, 420f, 2f),
-        StormStage(3, 16f, 28f, 260f, 4f),
-        StormStage(4, 14f, 26f, 145f, 6f),
-        StormStage(5, 12f, 22f, 72f, 9f),
-        StormStage(6, 10f, 20f, 28f, 12f),
-        StormStage(7, 8f, 18f, 0f, 16f)
+        StormStage(1, 32f, 42f, 660f, 0.8f),
+        StormStage(2, 26f, 36f, 440f, 1.5f),
+        StormStage(3, 22f, 32f, 270f, 3f),
+        StormStage(4, 18f, 28f, 150f, 5f),
+        StormStage(5, 15f, 24f, 75f, 7f),
+        StormStage(6, 12f, 22f, 30f, 10f),
+        StormStage(7, 10f, 20f, 0f, 13f)
     )
 }
 
@@ -221,12 +221,12 @@ enum class RankTier(
     val botAccuracyScale: Float,
     val botReactionDelay: Float
 ) {
-    BRONZE("Bronze", 0, Color(0xFFCD7F32), 0.42f, 0.65f),
-    SILVER("Silver", 600, Color(0xFFC0C9D6), 0.52f, 0.52f),
-    GOLD("Gold", 1400, Color(0xFFFFC107), 0.64f, 0.40f),
-    PLATINUM("Platinum", 2400, Color(0xFF38BDF8), 0.74f, 0.30f),
-    DIAMOND("Diamond", 3600, Color(0xFFA855F7), 0.85f, 0.22f),
-    CHAMPION("Champion", 5000, Color(0xFFFF2A85), 0.94f, 0.15f);
+    BRONZE("Bronze", 0, Color(0xFFCD7F32), 0.24f, 1.15f),
+    SILVER("Silver", 600, Color(0xFFC0C9D6), 0.34f, 0.95f),
+    GOLD("Gold", 1400, Color(0xFFFFC107), 0.45f, 0.78f),
+    PLATINUM("Platinum", 2400, Color(0xFF38BDF8), 0.56f, 0.62f),
+    DIAMOND("Diamond", 3600, Color(0xFFA855F7), 0.66f, 0.48f),
+    CHAMPION("Champion", 5000, Color(0xFFFF2A85), 0.76f, 0.36f);
 
     companion object {
         fun fromRp(rp: Int): Pair<RankTier, Int> {
