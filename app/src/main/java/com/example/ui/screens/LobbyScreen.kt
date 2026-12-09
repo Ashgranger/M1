@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.opengl.GLSurfaceView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -7,11 +8,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,9 +39,12 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,27 +53,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.game.config.RankTier
 import com.example.game.progression.CosmeticCategory
 import com.example.game.progression.ProgressionCatalog
 import com.example.game.progression.ProgressionManager
+import com.example.game.render.LobbyStudioRenderer
+import com.example.game.render.LobbyWeaponPose
 import com.example.game.save.PlayerSaveData
 import com.example.ui.theme.BioEmerald
 import com.example.ui.theme.LegendaryAmber
@@ -78,12 +88,10 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.PlasmaMagenta
 import com.example.ui.theme.SlateArmor
 import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.StormViolet
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidObsidian
 import com.example.ui.viewmodel.AppScreen
-import kotlin.math.sin
 
 @Composable
 fun LobbyScreen(
@@ -108,40 +116,35 @@ fun LobbyScreen(
         animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Reverse),
         label = "glow"
     )
-    val bobPhase by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
-        label = "bob"
-    )
+
+    val context = LocalContext.current
+    val studioRenderer = remember { LobbyStudioRenderer(context.applicationContext) }
+    var previewGearLevel by remember { mutableIntStateOf(3) } // Default iconic Lv3 Spetsnaz Altyn showcase
+    var weaponPose by remember { mutableStateOf(LobbyWeaponPose.M416) }
+    var closeUpZoom by remember { mutableStateOf(false) }
+
+    val equippedSkin = ProgressionCatalog.COSMETIC_BY_ID[save.equippedCharacterSkin]
+    val equippedChute = ProgressionCatalog.COSMETIC_BY_ID[save.equippedParachute]
 
     Box(modifier = Modifier.fillMaxSize().background(VoidObsidian)) {
-        // Realistic PUBG x GTA Downtown Island Key-Art Backdrop
-        Image(
-            painter = painterResource(id = R.drawable.img_tactical_city_backdrop_1795254037973),
-            contentDescription = "Zone Zero Tactical City Island Backdrop",
-            contentScale = ContentScale.Crop,
+        // FULL-SCREEN LIVE 360° PUBG CHARACTER MIRROR STUDIO (Unobstructed Hero Stage!)
+        LobbyCharacterMirrorStudio(
+            studioRenderer = studioRenderer,
+            shirtRgb = equippedSkin?.primaryRgb ?: floatArrayOf(0.91f, 0.89f, 0.84f),
+            tieAccentRgb = equippedSkin?.accentRgb ?: floatArrayOf(0.72f, 0.11f, 0.14f),
+            parachuteRgb = equippedChute?.primaryRgb ?: floatArrayOf(0.22f, 0.30f, 0.42f),
+            gearLevel = previewGearLevel,
+            weaponPose = weaponPose,
+            closeUpZoom = closeUpZoom,
             modifier = Modifier.fillMaxSize()
         )
-        // Dark-neon tactical gradient vignette ensuring high HUD legibility
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to VoidObsidian.copy(alpha = 0.88f),
-                        0.38f to VoidObsidian.copy(alpha = 0.35f),
-                        0.72f to VoidObsidian.copy(alpha = 0.48f),
-                        1.0f to VoidObsidian.copy(alpha = 0.90f)
-                    )
-                )
-        )
 
+        // FLOATING EDGE-ANCHORED PUBG LOBBY HUD OVERLAY
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             // --- TOP BAR: Brand Title + Level/Rank + Currencies + Spin/Streak ---
             Row(
@@ -164,7 +167,7 @@ fun LobbyScreen(
                             )
                             LinearProgressIndicator(
                                 progress = { (save.xp.toFloat() / xpNeeded.toFloat()).coerceIn(0f, 1f) },
-                                modifier = Modifier.width(86.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                modifier = Modifier.width(82.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
                                 color = NeonCyan,
                                 trackColor = SlateBorder
                             )
@@ -185,9 +188,8 @@ fun LobbyScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Lucky Spin Quick CTA
                     Surface(
-                        color = if (spinReady) PlasmaMagenta.copy(alpha = 0.25f) else SlateArmor.copy(alpha = 0.85f),
+                        color = if (spinReady) PlasmaMagenta.copy(alpha = 0.28f) else SlateArmor.copy(alpha = 0.80f),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, if (spinReady) PlasmaMagenta else SlateBorder),
                         modifier = Modifier
@@ -204,9 +206,8 @@ fun LobbyScreen(
                         }
                     }
 
-                    // 7-Day Login Streak shortcut
                     Surface(
-                        color = if (unclaimedLogin) BioEmerald.copy(alpha = 0.22f) else SlateArmor.copy(alpha = 0.85f),
+                        color = if (unclaimedLogin) BioEmerald.copy(alpha = 0.24f) else SlateArmor.copy(alpha = 0.80f),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, if (unclaimedLogin) BioEmerald else SlateBorder),
                         modifier = Modifier
@@ -228,14 +229,14 @@ fun LobbyScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // --- MAIN BODY: Left Nav Rail + Center Operative Showcase + Right Deploy Panel ---
+            // --- MAIN BODY: Left Compact Nav Rail + Open Interactive 3D Hero Center + Right Deploy Panel ---
             Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 // Left Vertical Tactical Nav Rail
                 Column(
-                    modifier = Modifier.width(152.dp).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.width(142.dp).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     LobbyNavItem("SHOP", Icons.Default.ShoppingBag, NeonCyan, false, "nav_shop") { onNavigate(AppScreen.SHOP) }
                     LobbyNavItem("BATTLE PASS", Icons.Default.Star, LegendaryAmber, false, "nav_battle_pass") { onNavigate(AppScreen.BATTLE_PASS) }
@@ -244,46 +245,171 @@ fun LobbyScreen(
                     LobbyNavItem("SETTINGS & HUD", Icons.Default.Settings, TextSecondary, false, "nav_settings") { onNavigate(AppScreen.SETTINGS) }
                 }
 
-                // Center Character Preview & Quick Skin Switcher
+                // Center Transparent Window Over the Full-Screen 3D Character + Bottom Studio Controls
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp),
+                    modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val equippedSkin = ProgressionCatalog.COSMETIC_BY_ID[save.equippedCharacterSkin]
-                    val equippedChute = ProgressionCatalog.COSMETIC_BY_ID[save.equippedParachute]
-
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        OperativeAvatarPreview(
-                            primary = equippedSkin?.primaryRgb ?: floatArrayOf(0.16f, 0.24f, 0.36f),
-                            accent = equippedSkin?.accentRgb ?: floatArrayOf(0f, 0.94f, 1f),
-                            chute = equippedChute?.primaryRgb ?: floatArrayOf(0f, 0.94f, 1f),
-                            bobOffset = sin(bobPhase) * 6f
-                        )
-                    }
-
-                    // Quick owned operative skin selector strip
-                    val ownedSkins = ProgressionCatalog.COSMETICS.filter {
-                        it.category == CosmeticCategory.CHARACTER_SKIN && it.id in save.ownedCosmetics
-                    }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    // Top subtle 360° drag hint + zoom pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(ownedSkins) { skin ->
-                            val selected = skin.id == save.equippedCharacterSkin
-                            Surface(
-                                color = if (selected) NeonCyan.copy(alpha = 0.22f) else SlateArmor.copy(alpha = 0.78f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (selected) NeonCyan else SlateBorder),
-                                modifier = Modifier.clickable { onEquipCosmetic(skin.id) }
+                        Surface(
+                            color = VoidObsidian.copy(alpha = 0.62f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = skin.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) NeonCyan else TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                Icon(Icons.Default.Refresh, contentDescription = "360 Orbit", tint = LegendaryAmber, modifier = Modifier.size(13.dp))
+                                Text("360° MIRROR · DRAG CHARACTER", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontSize = 10.sp)
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            color = if (closeUpZoom) NeonCyan.copy(alpha = 0.28f) else VoidObsidian.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (closeUpZoom) NeonCyan else SlateBorder.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .testTag("studio_zoom_toggle")
+                                .clickable { closeUpZoom = !closeUpZoom }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    if (closeUpZoom) Icons.Default.ZoomOut else Icons.Default.ZoomIn,
+                                    contentDescription = "Zoom Camera",
+                                    tint = if (closeUpZoom) NeonCyan else TextPrimary,
+                                    modifier = Modifier.size(14.dp)
                                 )
+                                Text(
+                                    if (closeUpZoom) "FULL" else "ZOOM",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (closeUpZoom) NeonCyan else TextPrimary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+
+                    // Interactive transparent touch orbit stage directly over the 3D PUBG hero!
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("studio_drag_area")
+                            .pointerInput(studioRenderer) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    studioRenderer.addOrbitDelta(dragAmount.x * 0.45f, dragAmount.y * 0.14f)
+                                }
+                            }
+                    )
+
+                    // Bottom Studio Mirror Controls (Gear Tier + Weapon Stance + Owned Outfits)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Helmet & Armor Preview (FACE / LV.1 / LV.2 / LV.3 SPETSNAZ)
+                            Row(
+                                modifier = Modifier
+                                    .background(VoidObsidian.copy(alpha = 0.72f), RoundedCornerShape(9.dp))
+                                    .border(1.dp, SlateBorder, RoundedCornerShape(9.dp))
+                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val labels = listOf("FACE", "LV.1", "LV.2", "LV.3")
+                                labels.forEachIndexed { lvl, label ->
+                                    val active = previewGearLevel == lvl
+                                    Surface(
+                                        color = if (active) LegendaryAmber.copy(alpha = 0.28f) else Color.Transparent,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = if (active) BorderStroke(1.dp, LegendaryAmber) else null,
+                                        modifier = Modifier
+                                            .testTag("gear_preview_lv$lvl")
+                                            .clickable { previewGearLevel = lvl }
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (active) LegendaryAmber else TextSecondary,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Weapon Stance Switcher (M416 / KAR98K / FRYING PAN!)
+                            Row(
+                                modifier = Modifier
+                                    .background(VoidObsidian.copy(alpha = 0.72f), RoundedCornerShape(9.dp))
+                                    .border(1.dp, SlateBorder, RoundedCornerShape(9.dp))
+                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                LobbyWeaponPose.entries.forEach { pose ->
+                                    val active = weaponPose == pose
+                                    Surface(
+                                        color = if (active) NeonCyan.copy(alpha = 0.26f) else Color.Transparent,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = if (active) BorderStroke(1.dp, NeonCyan) else null,
+                                        modifier = Modifier
+                                            .testTag("weapon_pose_${pose.name.lowercase()}")
+                                            .clickable { weaponPose = pose }
+                                    ) {
+                                        Text(
+                                            text = pose.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (active) NeonCyan else TextSecondary,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Owned operative outfit switcher strip
+                        val ownedSkins = ProgressionCatalog.COSMETICS.filter {
+                            it.category == CosmeticCategory.CHARACTER_SKIN && it.id in save.ownedCosmetics
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp)
+                        ) {
+                            items(ownedSkins) { skin ->
+                                val selected = skin.id == save.equippedCharacterSkin
+                                Surface(
+                                    color = if (selected) NeonCyan.copy(alpha = 0.25f) else VoidObsidian.copy(alpha = 0.74f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (selected) NeonCyan else SlateBorder),
+                                    modifier = Modifier.clickable { onEquipCosmetic(skin.id) }
+                                ) {
+                                    Text(
+                                        text = skin.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) NeonCyan else TextSecondary,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -291,41 +417,43 @@ fun LobbyScreen(
 
                 // Right Match Briefing & Primary DEPLOY CTA
                 Column(
-                    modifier = Modifier.width(236.dp).fillMaxHeight(),
+                    modifier = Modifier.width(210.dp).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.End
                 ) {
                     Surface(
-                        color = SlateArmor.copy(alpha = 0.84f),
+                        color = SlateArmor.copy(alpha = 0.78f),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, SlateBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Default.MilitaryTech, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                                Text("SOLO ISLAND ROYALE", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Icon(Icons.Default.MilitaryTech, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(17.dp))
+                                Text("SOLO ISLAND ROYALE", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontSize = 13.sp)
                             }
-                            Text("30 Players · 2000m Island · 7 Storm Stages", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text("30 Players · GTA City & Outskirts", style = MaterialTheme.typography.bodyMedium, color = TextSecondary, fontSize = 11.sp)
                             Text(
-                                "BP Tier ${ProgressionManager.battlePassTier(save.battlePassXp)}/30  ·  Wins: ${save.stats.wins}  ·  K/D: ${"%.2f".format(save.stats.kdRatio)}",
+                                "BP ${ProgressionManager.battlePassTier(save.battlePassXp)}/30 · Wins ${save.stats.wins} · K/D ${"%.2f".format(save.stats.kdRatio)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = LegendaryAmber
+                                color = LegendaryAmber,
+                                fontSize = 10.sp
                             )
                         }
                     }
 
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
-                            text = "WASD / Dual-Thumb · Aim Assist ${if (save.settings.aimAssistEnabled) "ON" else "OFF"}",
+                            text = "WASD / Dual-Thumb · Assist ${if (save.settings.aimAssistEnabled) "ON" else "OFF"}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            fontSize = 10.sp
                         )
                         Button(
                             onClick = onDeploy,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(58.dp)
+                                .height(54.dp)
                                 .testTag("deploy_play_button")
                                 .border(2.dp, NeonCyan.copy(alpha = glowAlpha), RoundedCornerShape(14.dp)),
                             shape = RoundedCornerShape(14.dp),
@@ -334,7 +462,7 @@ fun LobbyScreen(
                                 contentColor = VoidObsidian
                             )
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "Deploy", modifier = Modifier.size(28.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Deploy", modifier = Modifier.size(26.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("DEPLOY", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         }
@@ -342,6 +470,70 @@ fun LobbyScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LobbyCharacterMirrorStudio(
+    studioRenderer: LobbyStudioRenderer,
+    shirtRgb: FloatArray,
+    tieAccentRgb: FloatArray,
+    parachuteRgb: FloatArray,
+    gearLevel: Int,
+    weaponPose: LobbyWeaponPose,
+    closeUpZoom: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(shirtRgb, tieAccentRgb, parachuteRgb, gearLevel, weaponPose, closeUpZoom) {
+        studioRenderer.shirtRgb = shirtRgb
+        studioRenderer.tieAccentRgb = tieAccentRgb
+        studioRenderer.parachuteRgb = parachuteRgb
+        studioRenderer.previewGearLevel = gearLevel
+        studioRenderer.weaponPose = weaponPose
+        studioRenderer.closeUpZoom = closeUpZoom
+    }
+
+    DisposableEffect(lifecycleOwner, glViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glViewRef?.onResume()
+                Lifecycle.Event.ON_PAUSE -> glViewRef?.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            glViewRef?.onPause()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .testTag("lobby_3d_mirror_studio")
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    studioRenderer.addOrbitDelta(dragAmount.x * 0.45f, dragAmount.y * 0.14f)
+                }
+            }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(3)
+                    setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                    preserveEGLContextOnPause = true
+                    setRenderer(studioRenderer)
+                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                    glViewRef = this
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -355,7 +547,7 @@ private fun LobbyNavItem(
     onClick: () -> Unit
 ) {
     Surface(
-        color = SlateArmor.copy(alpha = 0.84f),
+        color = SlateArmor.copy(alpha = 0.78f),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, SlateBorder),
         modifier = Modifier
@@ -365,13 +557,13 @@ private fun LobbyNavItem(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
-                Text(label, style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+                Text(label, style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontSize = 12.sp)
             }
             if (hasBadge) {
                 Box(modifier = Modifier.size(8.dp).background(PlasmaMagenta, CircleShape))
@@ -383,7 +575,7 @@ private fun LobbyNavItem(
 @Composable
 fun CurrencyPill(label: String, accent: Color, tag: String) {
     Surface(
-        color = SlateArmor.copy(alpha = 0.88f),
+        color = SlateArmor.copy(alpha = 0.82f),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
     ) {
@@ -396,77 +588,5 @@ fun CurrencyPill(label: String, accent: Color, tag: String) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
             Text(tag, style = MaterialTheme.typography.labelSmall, color = accent)
         }
-    }
-}
-
-@Composable
-private fun OperativeAvatarPreview(primary: FloatArray, accent: FloatArray, chute: FloatArray, bobOffset: Float) {
-    val jacketCol = Color(primary[0], primary[1], primary[2])
-    val vestCol = Color(0.24f, 0.28f, 0.22f)
-    val accentCol = Color(accent[0], accent[1], accent[2])
-    val pantsCol = Color((primary[0] * 0.55f + 0.14f).coerceIn(0.12f, 0.55f), (primary[1] * 0.55f + 0.14f).coerceIn(0.12f, 0.55f), (primary[2] * 0.5f + 0.12f).coerceIn(0.10f, 0.50f))
-    val skinCol = Color(0.82f, 0.66f, 0.54f)
-    val steelCol = Color(0.15f, 0.17f, 0.20f)
-
-    Canvas(modifier = Modifier.size(196.dp)) {
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.53f + bobOffset * 0.45f
-        // Ground shadow pad
-        drawOval(
-            brush = Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent), Offset(cx, size.height * 0.90f), 70f),
-            topLeft = Offset(cx - 66f, size.height * 0.81f),
-            size = Size(132f, 28f)
-        )
-        // Combat Boots & Articulated Legs + Tactical Kneepads
-        drawRoundRect(pantsCol, Offset(cx - 24f, cy + 20f), Size(19f, 54f), CornerRadius(8f, 8f))
-        drawRoundRect(pantsCol, Offset(cx + 5f, cy + 20f), Size(19f, 54f), CornerRadius(8f, 8f))
-        drawRoundRect(steelCol, Offset(cx - 23f, cy + 40f), Size(17f, 11f), CornerRadius(5f, 5f)) // Kneepad L
-        drawRoundRect(steelCol, Offset(cx + 6f, cy + 40f), Size(17f, 11f), CornerRadius(5f, 5f)) // Kneepad R
-        drawRoundRect(Color(0xFF1A1816), Offset(cx - 26f, cy + 68f), Size(22f, 14f), CornerRadius(5f, 5f))
-        drawRoundRect(Color(0xFF1A1816), Offset(cx + 4f, cy + 68f), Size(22f, 14f), CornerRadius(5f, 5f))
-
-        // Backpack silhouette behind shoulders
-        drawRoundRect(Color(0xFF3A3528), Offset(cx - 32f, cy - 32f), Size(64f, 44f), CornerRadius(10f, 10f))
-
-        // Sculpted Torso Jacket & Utility Belt
-        drawRoundRect(jacketCol, Offset(cx - 28f, cy - 34f), Size(56f, 54f), CornerRadius(12f, 12f))
-        drawRoundRect(Color(0xFF1D1B18), Offset(cx - 26f, cy + 12f), Size(52f, 9f), CornerRadius(3f, 3f))
-
-        // PUBG Ballistic Plate Carrier Vest + Magazine Pouches
-        drawRoundRect(vestCol, Offset(cx - 23f, cy - 28f), Size(46f, 40f), CornerRadius(7f, 7f))
-        drawRoundRect(steelCol, Offset(cx - 17f, cy - 4f), Size(10f, 13f), CornerRadius(2f, 2f))
-        drawRoundRect(steelCol, Offset(cx - 5f, cy - 4f), Size(10f, 13f), CornerRadius(2f, 2f))
-        drawRoundRect(steelCol, Offset(cx + 7f, cy - 4f), Size(10f, 13f), CornerRadius(2f, 2f))
-        drawRoundRect(accentCol.copy(alpha = 0.85f), Offset(cx - 14f, cy - 20f), Size(28f, 6f), CornerRadius(2f, 2f))
-
-        // Rounded Shoulders & Arms
-        drawCircle(jacketCol, radius = 12f, center = Offset(cx - 31f, cy - 22f))
-        drawCircle(jacketCol, radius = 12f, center = Offset(cx + 31f, cy - 22f))
-        drawRoundRect(jacketCol, Offset(cx - 41f, cy - 22f), Size(14f, 40f), CornerRadius(6f, 6f))
-        drawRoundRect(jacketCol, Offset(cx + 27f, cy - 22f), Size(14f, 38f), CornerRadius(6f, 6f))
-        // Tactical Gloves
-        drawCircle(steelCol, radius = 7f, center = Offset(cx - 34f, cy + 16f))
-        drawCircle(steelCol, radius = 7f, center = Offset(cx + 34f, cy + 14f))
-
-        // Neck, Sculpted Head & Lv3 Spetsnaz Tactical Helmet
-        drawRoundRect(skinCol.copy(alpha = 0.9f), Offset(cx - 8f, cy - 46f), Size(16f, 14f), CornerRadius(4f, 4f))
-        drawCircle(skinCol, radius = 17f, center = Offset(cx, cy - 58f))
-        // Helmet Dome & Armored Visor
-        drawArc(
-            color = Color(0xFF282D32),
-            startAngle = 170f,
-            sweepAngle = 200f,
-            useCenter = true,
-            topLeft = Offset(cx - 21f, cy - 82f),
-            size = Size(42f, 42f)
-        )
-        drawRoundRect(Color(0xFF333940), Offset(cx - 17f, cy - 64f), Size(34f, 15f), CornerRadius(4f, 4f))
-        drawRoundRect(Color(0xFF0A0D12), Offset(cx - 12f, cy - 60f), Size(24f, 5f), CornerRadius(2f, 2f)) // Eye slit
-
-        // Detailed Tactical Assault Rifle held across chest
-        drawRoundRect(steelCol, Offset(cx - 20f, cy - 10f), Size(68f, 11f), CornerRadius(3f, 3f))
-        drawRoundRect(Color(0xFF101318), Offset(cx + 46f, cy - 8f), Size(26f, 5f), CornerRadius(2f, 2f)) // Barrel + Suppressor
-        drawRoundRect(Color(0xFF2B2F36), Offset(cx + 6f, cy - 17f), Size(20f, 7f), CornerRadius(2f, 2f)) // 4x Scope
-        drawRoundRect(Color(0xFF25282E), Offset(cx + 12f, cy + 1f), Size(8f, 16f), CornerRadius(2f, 2f)) // Mag
     }
 }

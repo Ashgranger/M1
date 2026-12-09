@@ -76,15 +76,15 @@ object ProgressionCatalog {
     const val LUCKY_SPIN_COOLDOWN_MS = 4L * 60L * 60L * 1000L
 
     val COSMETICS: List<CosmeticItem> = listOf(
-        // Character Skins
-        CosmeticItem("skin_cyber_scout", "Cyber Scout", CosmeticCategory.CHARACTER_SKIN, Rarity.COMMON, 0, 0, floatArrayOf(0.16f, 0.24f, 0.36f), floatArrayOf(0.0f, 0.94f, 1.0f), "Standard issue tactical exo-suit."),
-        CosmeticItem("skin_dune_viper", "Dune Viper", CosmeticCategory.CHARACTER_SKIN, Rarity.UNCOMMON, 450, 0, floatArrayOf(0.66f, 0.54f, 0.34f), floatArrayOf(0.95f, 0.65f, 0.12f), "Desert recon camo plating."),
-        CosmeticItem("skin_frost_wraith", "Frost Wraith", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 850, 0, floatArrayOf(0.82f, 0.90f, 0.97f), floatArrayOf(0.22f, 0.74f, 0.97f), "Arctic stealth thermal armor."),
-        CosmeticItem("skin_crimson_ronin", "Crimson Ronin", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 0, 85, floatArrayOf(0.55f, 0.08f, 0.16f), floatArrayOf(1.0f, 0.16f, 0.52f), "Neon-edged samurai combat rig."),
-        CosmeticItem("skin_storm_warden", "Storm Warden", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 1400, 0, floatArrayOf(0.22f, 0.12f, 0.38f), floatArrayOf(0.66f, 0.33f, 0.97f), "Storm-forged containment harness."),
-        CosmeticItem("skin_solar_apex", "Solar Apex", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 160, floatArrayOf(0.14f, 0.13f, 0.18f), floatArrayOf(1.0f, 0.72f, 0.0f), "Gilded champion battle armor."),
-        CosmeticItem("skin_toxic_mire", "Mire Stalker", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 750, 0, floatArrayOf(0.15f, 0.32f, 0.20f), floatArrayOf(0.13f, 0.85f, 0.45f), "Swamp ambush ghille chassis."),
-        CosmeticItem("skin_phantom_zero", "Phantom Zero", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 180, floatArrayOf(0.06f, 0.08f, 0.14f), floatArrayOf(0.0f, 1.0f, 0.88f), "Experimental stealth carbon prototype."),
+        // Character Skins (IDs preserved for save compatibility)
+        CosmeticItem("skin_cyber_scout", "Lone Survivor", CosmeticCategory.CHARACTER_SKIN, Rarity.COMMON, 0, 0, floatArrayOf(0.91f, 0.89f, 0.84f), floatArrayOf(0.72f, 0.11f, 0.14f), "Classic PUBG icon: crisp white shirt, crimson tie & Lv3 tactical rig."),
+        CosmeticItem("skin_dune_viper", "Dune Viper", CosmeticCategory.CHARACTER_SKIN, Rarity.UNCOMMON, 450, 0, floatArrayOf(0.68f, 0.58f, 0.40f), floatArrayOf(0.86f, 0.48f, 0.14f), "Desert recon tactical shirt & sand-tan combat harness."),
+        CosmeticItem("skin_frost_wraith", "Frost Wraith", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 850, 0, floatArrayOf(0.84f, 0.88f, 0.92f), floatArrayOf(0.18f, 0.56f, 0.82f), "Vikendi arctic field parka & slate tactical rig."),
+        CosmeticItem("skin_crimson_ronin", "Crimson Ops", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 0, 85, floatArrayOf(0.48f, 0.12f, 0.14f), floatArrayOf(0.92f, 0.72f, 0.18f), "Special forces crimson combat jacket & gold trim."),
+        CosmeticItem("skin_storm_warden", "Night Raider", CosmeticCategory.CHARACTER_SKIN, Rarity.EPIC, 1400, 0, floatArrayOf(0.18f, 0.21f, 0.26f), floatArrayOf(0.28f, 0.68f, 0.88f), "SWAT midnight tactical uniform & kevlar plates."),
+        CosmeticItem("skin_solar_apex", "Gold Mercenary", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 160, floatArrayOf(0.16f, 0.16f, 0.18f), floatArrayOf(0.96f, 0.74f, 0.16f), "Black-and-gold champion spec-ops trench rig."),
+        CosmeticItem("skin_toxic_mire", "Ghillie Recon", CosmeticCategory.CHARACTER_SKIN, Rarity.RARE, 750, 0, floatArrayOf(0.24f, 0.34f, 0.20f), floatArrayOf(0.42f, 0.52f, 0.24f), "Erangel woodland camo fatigues & ambush gear."),
+        CosmeticItem("skin_phantom_zero", "Shadow Spec-Ops", CosmeticCategory.CHARACTER_SKIN, Rarity.LEGENDARY, 0, 180, floatArrayOf(0.11f, 0.13f, 0.16f), floatArrayOf(0.78f, 0.16f, 0.18f), "Classified black-ops stealth armor with crimson accent."),
 
         // Weapon Skins
         CosmeticItem("wskin_carbon", "Carbon Matte", CosmeticCategory.WEAPON_SKIN, Rarity.COMMON, 0, 0, floatArrayOf(0.18f, 0.20f, 0.24f), floatArrayOf(0.45f, 0.50f, 0.58f)),

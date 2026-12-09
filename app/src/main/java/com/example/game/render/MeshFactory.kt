@@ -9,13 +9,16 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // ============================================================================
-// SECTION: MESH FACTORY — Terrain, Roads, Realistic Soldier Primitives & Props
+// SECTION: MESH FACTORY — Sculpted Anatomical PUBG Character, Gear & City Meshes
 // ============================================================================
 
 data class GpuMesh(
@@ -27,7 +30,8 @@ data class GpuMesh(
 
 object MeshFactory {
 
-    // Interleaved layout: pos(3) + normal(3) + color(3) = 9 floats = 36 bytes
+    // Interleaved layout: pos(3) + normal(3) + color(3) + uv(2) = 11 floats = 44 bytes
+    // Attribute 6 = aUv (avoids colliding with INSTANCED_VERT attributes 3, 4, 5)
     private fun uploadInterleaved(vertices: FloatArray, indices: IntArray): GpuMesh {
         val vaos = IntArray(1); GLES30.glGenVertexArrays(1, vaos, 0)
         val vbos = IntArray(1); GLES30.glGenBuffers(1, vbos, 0)
@@ -44,21 +48,74 @@ object MeshFactory {
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibos[0])
         GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
 
-        val stride = 9 * 4
+        val stride = 11 * 4
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
         GLES30.glEnableVertexAttribArray(1)
         GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4)
         GLES30.glEnableVertexAttribArray(2)
         GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 6 * 4)
+        GLES30.glEnableVertexAttribArray(6)
+        GLES30.glVertexAttribPointer(6, 2, GLES30.GL_FLOAT, false, stride, 9 * 4)
         GLES30.glBindVertexArray(0)
 
         return GpuMesh(vaos[0], vbos[0], ibos[0], indices.size)
     }
 
+    /** Computes smooth area-weighted vertex normals directly from sculpted triangle geometry. */
+    private fun computeSmoothNormals(verts: FloatArray, indices: IntArray) {
+        val vCount = verts.size / 11
+        for (i in 0 until vCount) {
+            verts[i * 11 + 3] = 0f
+            verts[i * 11 + 4] = 0f
+            verts[i * 11 + 5] = 0f
+        }
+        var t = 0
+        while (t + 2 < indices.size) {
+            val i0 = indices[t] * 11
+            val i1 = indices[t + 1] * 11
+            val i2 = indices[t + 2] * 11
+            val e1x = verts[i1] - verts[i0]
+            val e1y = verts[i1 + 1] - verts[i0 + 1]
+            val e1z = verts[i1 + 2] - verts[i0 + 2]
+            val e2x = verts[i2] - verts[i0]
+            val e2y = verts[i2 + 1] - verts[i0 + 1]
+            val e2z = verts[i2 + 2] - verts[i0 + 2]
+            val nx = e1y * e2z - e1z * e2y
+            val ny = e1z * e2x - e1x * e2z
+            val nz = e1x * e2y - e1y * e2x
+            verts[i0 + 3] += nx; verts[i0 + 4] += ny; verts[i0 + 5] += nz
+            verts[i1 + 3] += nx; verts[i1 + 4] += ny; verts[i1 + 5] += nz
+            verts[i2 + 3] += nx; verts[i2 + 4] += ny; verts[i2 + 5] += nz
+            t += 3
+        }
+        for (i in 0 until vCount) {
+            val b = i * 11
+            val nx = verts[b + 3]; val ny = verts[b + 4]; val nz = verts[b + 5]
+            val len = sqrt(nx * nx + ny * ny + nz * nz)
+            if (len > 1e-5f) {
+                verts[b + 3] = nx / len; verts[b + 4] = ny / len; verts[b + 5] = nz / len
+            } else {
+                verts[b + 4] = 1f
+            }
+        }
+    }
+
+    /** Fullscreen quad for seamless Lobby Backdrop image rendering inside OpenGL. */
+    fun createFullscreenQuadMesh(): GpuMesh {
+        val verts = floatArrayOf(
+            -1f, -1f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f, 1f,
+             1f, -1f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f,
+             1f,  1f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 0f,
+            -1f,  1f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f, 0f
+        )
+        val idx = intArrayOf(0, 1, 2, 0, 2, 3)
+        return uploadInterleaved(verts, idx)
+    }
+
     fun createTerrainMesh(terrain: TerrainGenerator, gridRes: Int = 112): GpuMesh {
         val vertsPerSide = gridRes + 1
-        val verts = FloatArray(vertsPerSide * vertsPerSide * 9)
+        val verts = FloatArray(vertsPerSide * vertsPerSide * 11)
         val normal = FloatArray(3)
         val color = FloatArray(3)
         val step = WorldConfig.WORLD_SIZE / gridRes
@@ -74,6 +131,7 @@ object MeshFactory {
                 verts[vi++] = x; verts[vi++] = y; verts[vi++] = z
                 verts[vi++] = normal[0]; verts[vi++] = normal[1]; verts[vi++] = normal[2]
                 verts[vi++] = color[0]; verts[vi++] = color[1]; verts[vi++] = color[2]
+                verts[vi++] = gx.toFloat() / gridRes; verts[vi++] = gz.toFloat() / gridRes
             }
         }
 
@@ -92,9 +150,9 @@ object MeshFactory {
         return uploadInterleaved(verts, indices)
     }
 
-    /** Builds a single GPU mesh for all paved asphalt roads, curbs & yellow dashed lane markings! */
+    /** Builds a single GPU mesh for all paved asphalt roads & yellow dashed lane markings. */
     fun createRoadNetworkMesh(terrain: TerrainGenerator, roadNetwork: RoadNetwork): GpuMesh {
-        val verts = ArrayList<Float>(12000)
+        val verts = ArrayList<Float>(14000)
         val idx = ArrayList<Int>(4000)
 
         fun addQuad(
@@ -104,11 +162,11 @@ object MeshFactory {
             x3: Float, y3: Float, z3: Float,
             r: Float, g: Float, b: Float
         ) {
-            val base = verts.size / 9
-            verts.addAll(listOf(x0, y0, z0, 0f, 1f, 0f, r, g, b))
-            verts.addAll(listOf(x1, y1, z1, 0f, 1f, 0f, r, g, b))
-            verts.addAll(listOf(x2, y2, z2, 0f, 1f, 0f, r, g, b))
-            verts.addAll(listOf(x3, y3, z3, 0f, 1f, 0f, r, g, b))
+            val base = verts.size / 11
+            verts.addAll(listOf(x0, y0, z0, 0f, 1f, 0f, r, g, b, 0f, 0f))
+            verts.addAll(listOf(x1, y1, z1, 0f, 1f, 0f, r, g, b, 1f, 0f))
+            verts.addAll(listOf(x2, y2, z2, 0f, 1f, 0f, r, g, b, 1f, 1f))
+            verts.addAll(listOf(x3, y3, z3, 0f, 1f, 0f, r, g, b, 0f, 1f))
             idx.add(base); idx.add(base + 2); idx.add(base + 1)
             idx.add(base); idx.add(base + 3); idx.add(base + 2)
         }
@@ -139,7 +197,6 @@ object MeshFactory {
                 val hA = max(terrain.getHeight(ax, az), 4.15f) + 0.16f
                 val hB = max(terrain.getHeight(bx, bz), 4.15f) + 0.16f
 
-                // Paved asphalt ribbon
                 addQuad(
                     ax - rx * halfW, hA, az - rz * halfW,
                     ax + rx * halfW, hA, az + rz * halfW,
@@ -148,7 +205,6 @@ object MeshFactory {
                     ar, ag, ab
                 )
 
-                // Yellow dashed center lane marking on paved roads
                 if (!seg.isDirt && s % 2 == 0) {
                     val lw = 0.28f
                     addQuad(
@@ -165,14 +221,18 @@ object MeshFactory {
     }
 
     fun createUnitCube(): GpuMesh {
-        val verts = ArrayList<Float>(24 * 9)
+        val verts = ArrayList<Float>(24 * 11)
         val idx = ArrayList<Int>(36)
         fun addFace(nx: Float, ny: Float, nz: Float, p0: FloatArray, p1: FloatArray, p2: FloatArray, p3: FloatArray) {
-            val base = verts.size / 9
-            for (p in listOf(p0, p1, p2, p3)) {
+            val base = verts.size / 11
+            val uvs = arrayOf(floatArrayOf(0f, 1f), floatArrayOf(1f, 1f), floatArrayOf(1f, 0f), floatArrayOf(0f, 0f))
+            val pts = listOf(p0, p1, p2, p3)
+            for (k in 0..3) {
+                val p = pts[k]
                 verts.add(p[0]); verts.add(p[1]); verts.add(p[2])
                 verts.add(nx); verts.add(ny); verts.add(nz)
                 verts.add(1f); verts.add(1f); verts.add(1f)
+                verts.add(uvs[k][0]); verts.add(uvs[k][1])
             }
             idx.add(base); idx.add(base + 1); idx.add(base + 2)
             idx.add(base); idx.add(base + 2); idx.add(base + 3)
@@ -187,22 +247,431 @@ object MeshFactory {
         return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
     }
 
-    /** Smooth low-poly sphere for realistic soldier heads, shoulders, helmets & joint caps. */
-    fun createSphereMesh(stacks: Int = 8, slices: Int = 12): GpuMesh {
+    /** Beveled tactical plate box with outward CCW winding and clean UVs. */
+    fun createBeveledBoxMesh(stacks: Int = 10, slices: Int = 18): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        fun sgnPow(v: Float, p: Float): Float {
+            val a = abs(v).coerceAtLeast(1e-5f)
+            val r = Math.pow(a.toDouble(), p.toDouble()).toFloat()
+            return if (v < 0f) -r else r
+        }
+        val exp = 0.26f
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks
+            val phi = (0.5f - v) * PI.toFloat() // +PI/2 (top) -> -PI/2 (bottom)
+            val cp = cos(phi); val sp = sin(phi)
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat() // u=0.5 -> +Z front
+                val stSin = sin(theta); val ct = cos(theta)
+                val x = 0.5f * sgnPow(cp, exp) * sgnPow(stSin, exp)
+                val y = 0.5f * sgnPow(sp, exp)
+                val z = 0.5f * sgnPow(cp, exp) * sgnPow(ct, exp)
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED REALISTIC HUMAN HEAD MESH (Brow ridge, eye sockets, nose, cheekbones, jaw & chin!).
+     * UV: u = 0.50 is exact front nose (+Z), v = 0.0 is crown, v = 0.485 is eyes, v = 1.0 is neck base.
+     */
+    fun createHumanHeadMesh(stacks: Int = 26, slices: Int = 32): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        fun gauss(x: Float, mu: Float, sig: Float): Float {
+            val d = (x - mu) / sig
+            return exp((-0.5f * d * d).toDouble()).toFloat()
+        }
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks // 0 (crown) .. 1 (chin/neck base)
+            val phi = v * PI.toFloat()
+            val yBase = cos(phi) * 0.50f
+            val rBase = sin(phi) * 0.50f
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat() // 0 = front (+Z)
+                val stSin = sin(theta)
+                val ct = cos(theta)
+
+                // Base masculine cranial silhouette (slightly narrower temples, fuller back cranium, tapered jaw)
+                var rx = 0.84f
+                var rz = 0.96f
+                // Taper lower face into strong sculpted jawline & chin
+                if (v > 0.54f) {
+                    val jawT = ((v - 0.54f) / 0.46f).coerceIn(0f, 1f)
+                    rx *= (1f - 0.24f * jawT)
+                    // Angular masculine jaw corner near theta = ±0.95 rad
+                    rx += 0.06f * gauss(v, 0.72f, 0.09f) * gauss(abs(theta), 1.05f, 0.45f)
+                }
+                // Back cranium occipital fullness
+                if (ct < 0f) {
+                    rz += 0.08f * gauss(v, 0.42f, 0.22f) * (-ct)
+                }
+
+                var x = stSin * rBase * rx
+                var y = yBase
+                var z = ct * rBase * rz
+
+                // Front facial sculptural relief (only around front hemisphere)
+                val frontMask = max(0f, ct)
+                if (frontMask > 0.05f) {
+                    // Prominent Brow Ridge (v ~ 0.41)
+                    z += 0.042f * gauss(v, 0.41f, 0.048f) * gauss(theta, 0f, 0.52f)
+                    // Recessed Eye Sockets (left & right of nose at v ~ 0.485)
+                    val eyeIndent = (gauss(theta, -0.34f, 0.16f) + gauss(theta, 0.34f, 0.16f)) * gauss(v, 0.485f, 0.052f)
+                    z -= 0.045f * eyeIndent
+                    // Sculpted Nose Bridge & Nose Tip (v ~ 0.45..0.58, theta ~ 0)
+                    val noseBridge = gauss(theta, 0f, 0.105f) * gauss(v, 0.525f, 0.068f)
+                    val noseTip = gauss(theta, 0f, 0.095f) * gauss(v, 0.570f, 0.032f)
+                    z += 0.072f * noseBridge + 0.048f * noseTip
+                    // Defined Cheekbones (v ~ 0.57, theta ~ ±0.56)
+                    val cheeks = (gauss(theta, -0.58f, 0.22f) + gauss(theta, 0.58f, 0.22f)) * gauss(v, 0.57f, 0.075f)
+                    z += 0.032f * cheeks
+                    x += (if (theta >= 0f) 1f else -1f) * 0.018f * cheeks
+                    // Upper & Lower Lips protrusion (v ~ 0.66)
+                    z += 0.030f * gauss(theta, 0f, 0.22f) * gauss(v, 0.665f, 0.034f)
+                    // Strong Masculine Chin (v ~ 0.78)
+                    val chin = gauss(theta, 0f, 0.28f) * gauss(v, 0.785f, 0.068f)
+                    z += 0.055f * chin
+                    y -= 0.025f * chin
+                }
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /** Sculpted Tactical Swept-Back Hair Cap (hugs skull with layered masculine undercut quiff!). */
+    fun createTacticalHairMesh(stacks: Int = 12, slices: Int = 24): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         for (st in 0..stacks) {
-            val phi = (st.toFloat() / stacks) * PI.toFloat()
+            val t = st.toFloat() / stacks // 0 (crown) .. 1 (hairline rim)
+            val phi = t * (PI.toFloat() * 0.54f)
+            val yBase = cos(phi) * 0.50f
+            val rBase = sin(phi) * 0.50f
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val stSin = sin(theta); val ct = cos(theta)
+                // Raised swept front quiff + textured hair ridges
+                val quiff = if (ct > 0f) ct * (1f - t * 0.6f) * 0.095f else 0f
+                val ridge = sin(theta * 9f + t * 2f) * 0.012f * sin(phi)
+                val rx = 0.90f
+                val rz = 1.02f
+                val x = stSin * (rBase * rx + ridge)
+                // Back hairline dips lower than forehead hairline
+                val hairlineDrop = if (ct < 0f) (-ct) * t * 0.14f else -ct * t * 0.05f
+                val y = yBase + quiff - hairlineDrop
+                val z = ct * (rBase * rz + ridge) + quiff * 0.35f
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, t))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED ATHLETIC HUMAN TORSO (Sloping trapezius, broad chest/pectorals, V-taper waist!).
+     * UV: u = 0.50 is exact front center shirt placket (+Z), v = 0 is collar, v = 1 is tucked waist.
+     */
+    fun createHumanTorsoMesh(slices: Int = 26): GpuMesh {
+        // Profile rows: (y, halfWidthX, halfDepthZ, frontChestBulge, backSpineCurve, vCoord)
+        val profile = arrayOf(
+            floatArrayOf(0.54f, 0.18f, 0.16f, 0.00f, 0.00f, 0.00f), // Collar neck ring
+            floatArrayOf(0.45f, 0.34f, 0.21f, 0.01f, -0.01f, 0.10f), // Trapezius slope!
+            floatArrayOf(0.35f, 0.52f, 0.27f, 0.04f, -0.02f, 0.22f), // Broad shoulder line
+            floatArrayOf(0.18f, 0.50f, 0.30f, 0.06f, -0.03f, 0.40f), // Sculpted pectoral chest
+            floatArrayOf(-0.04f, 0.43f, 0.26f, 0.02f, -0.01f, 0.62f), // Ribcage taper
+            floatArrayOf(-0.26f, 0.38f, 0.24f, 0.00f, 0.01f, 0.82f), // Athletic waist
+            floatArrayOf(-0.46f, 0.41f, 0.26f, 0.01f, 0.00f, 0.96f), // Hip belt tuck
+            floatArrayOf(-0.52f, 0.36f, 0.22f, 0.00f, 0.00f, 1.00f)  // Closed lower tuck
+        )
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (p in profile) {
+            val y = p[0]; val rx = p[1]; val rz = p[2]; val chest = p[3]; val back = p[4]; val v = p[5]
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat() // 0 = +Z front
+                val stSin = sin(theta); val ct = cos(theta)
+                // Slight pectoral twin bulge on front chest
+                val pecSplit = if (ct > 0.2f) chest * (0.75f + 0.25f * abs(stSin)) * ct else 0f
+                // Subtle vertical shirt fold ripples near waist
+                val waistFold = if (v > 0.65f) sin(theta * 8f) * 0.008f else 0f
+                val x = stSin * (rx + waistFold)
+                val z = ct * (rz + waistFold) + pecSplit + if (ct < 0f) back * (-ct) else 0f
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (r in 0 until profile.size - 1) {
+            for (sl in 0 until slices) {
+                val a = r * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED ANATOMICAL LIMB MESH (Pivot at TOP joint y=0, extends DOWN to y=-1.0!).
+     * Crucial for hierarchical bone chains: Shoulder->Elbow, Elbow->Wrist, Hip->Knee, Knee->Ankle!
+     */
+    fun createTaperedLimbMesh(
+        topRad: Float = 0.50f,
+        midBulgeRad: Float = 0.54f,
+        botRad: Float = 0.36f,
+        slices: Int = 16
+    ): GpuMesh {
+        // Profile from top hemisphere cap (y=+0.12) down to bottom hemisphere cap (y=-1.10)
+        val profile = arrayOf(
+            floatArrayOf(0.11f, 0.001f, 0.00f),
+            floatArrayOf(0.08f, topRad * 0.72f, 0.05f),
+            floatArrayOf(0.00f, topRad, 0.12f),
+            floatArrayOf(-0.28f, midBulgeRad, 0.36f), // Quadricep / Calf / Bicep muscle peak
+            floatArrayOf(-0.62f, (midBulgeRad + botRad) * 0.48f, 0.65f),
+            floatArrayOf(-0.95f, botRad, 0.90f),
+            floatArrayOf(-1.05f, botRad * 0.68f, 0.96f),
+            floatArrayOf(-1.09f, 0.001f, 1.00f)
+        )
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (p in profile) {
+            val y = p[0]; val rad = p[1]; val v = p[2]
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val x = sin(theta) * rad
+                val z = cos(theta) * rad * 1.04f
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (r in 0 until profile.size - 1) {
+            for (sl in 0 until slices) {
+                val a = r * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED DOUBLE-WALLED SPETSNAZ ALTYN / MICH HELMET DOME!
+     * Outer thick armored shell + beveled bottom lip + dark interior liner (never looks hollow!).
+     */
+    fun createAltynHelmetMesh(stacks: Int = 12, slices: Int = 26): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        // Outer shell from crown (phi=0) down to flared nape/ear skirt (phi=0.62*PI)
+        for (st in 0..stacks) {
+            val t = st.toFloat() / stacks
+            val phi = t * (PI.toFloat() * 0.62f)
+            val flare = if (t > 0.70f) (t - 0.70f) * 0.16f else 0f
+            val y = cos(phi) * 0.50f
+            val r = sin(phi) * 0.50f + flare
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val stSin = sin(theta); val ct = cos(theta)
+                // Ear/neck skirt extends slightly lower on sides & back than brow front
+                val skirtDrop = if (t > 0.65f) (t - 0.65f) * (if (ct > 0.35f) -0.10f else 0.14f) else 0f
+                val x = stSin * r * 0.96f
+                val z = ct * r * 1.06f
+                verts.addAll(listOf(x, y - skirtDrop, z, 0f, 1f, 0f, 1f, 1f, 1f, u, t))
+            }
+        }
+        // Bottom thickness rim + inner return lip (2 extra rings inward so underside looks solid)
+        for (lipStep in 1..2) {
+            val shrink = if (lipStep == 1) 0.90f else 0.84f
+            val yOff = if (lipStep == 1) -0.02f else 0.14f
+            val phi = PI.toFloat() * 0.62f
+            val y = cos(phi) * 0.50f + yOff
+            val r = (sin(phi) * 0.50f + 0.048f) * shrink
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val stSin = sin(theta); val ct = cos(theta)
+                val skirtDrop = 0.35f * (if (ct > 0.35f) -0.10f else 0.14f)
+                verts.addAll(listOf(stSin * r * 0.96f, y - skirtDrop, ct * r * 1.06f, 0f, -1f, 0f, 0.35f, 0.35f, 0.35f, u, 1f))
+            }
+        }
+        val ring = slices + 1
+        val totalRows = stacks + 2
+        for (st in 0 until totalRows) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl
+                val b = a + 1
+                val c = a + ring
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * CURVED WRAPAROUND SPETSNAZ ALTYN BALLISTIC STEEL VISOR SHIELD!
+     * Wraps organically across the entire front face (-78°..+78°) with chamfered thickness — NOT a flat box!
+     */
+    fun createAltynVisorMesh(stacks: Int = 8, slices: Int = 18): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        val halfArc = (PI * 0.44).toFloat() // ±79° wraparound front shield
+        val outerR = 0.54f
+        val innerR = 0.48f
+
+        fun addShell(radius: Float, flipWinding: Boolean) {
+            val baseStart = verts.size / 11
+            for (st in 0..stacks) {
+                val v = st.toFloat() / stacks // 0 (top brow) .. 1 (chin guard)
+                val y = 0.50f - v * 1.0f
+                // Characteristic Altyn visor tapers slightly inward near chin and angles smoothly
+                val zTilt = (0.5f - v) * 0.05f
+                val chinTaper = 1f - max(0f, v - 0.55f) * 0.18f
+                for (sl in 0..slices) {
+                    val u = sl.toFloat() / slices
+                    val theta = (u - 0.5f) * 2f * halfArc
+                    val x = sin(theta) * radius * chinTaper
+                    val z = cos(theta) * radius + zTilt
+                    verts.addAll(listOf(x, y, z, 0f, 0f, 1f, 1f, 1f, 1f, u, v))
+                }
+            }
+            val ring = slices + 1
+            for (st in 0 until stacks) {
+                for (sl in 0 until slices) {
+                    val a = baseStart + st * ring + sl
+                    val b = a + 1
+                    val c = a + ring
+                    val d = c + 1
+                    if (!flipWinding) {
+                        idx.add(a); idx.add(c); idx.add(b)
+                        idx.add(b); idx.add(c); idx.add(d)
+                    } else {
+                        idx.add(a); idx.add(b); idx.add(c)
+                        idx.add(b); idx.add(d); idx.add(c)
+                    }
+                }
+            }
+        }
+        addShell(outerR, flipWinding = false)
+        addShell(innerR, flipWinding = true)
+
+        // Stitch top, bottom, left, right beveled thickness edges
+        val ring = slices + 1
+        val innerOffset = (stacks + 1) * ring
+        // Top edge (st = 0) & Bottom edge (st = stacks)
+        for (sl in 0 until slices) {
+            val o0 = sl; val o1 = sl + 1
+            val i0 = innerOffset + sl; val i1 = innerOffset + sl + 1
+            idx.add(o0); idx.add(o1); idx.add(i0)
+            idx.add(o1); idx.add(i1); idx.add(i0)
+
+            val bo0 = stacks * ring + sl; val bo1 = bo0 + 1
+            val bi0 = innerOffset + stacks * ring + sl; val bi1 = bi0 + 1
+            idx.add(bo0); idx.add(bi0); idx.add(bo1)
+            idx.add(bo1); idx.add(bi0); idx.add(bi1)
+        }
+        // Left & right side edges
+        for (st in 0 until stacks) {
+            val lo0 = st * ring; val lo1 = (st + 1) * ring
+            val li0 = innerOffset + lo0; val li1 = innerOffset + lo1
+            idx.add(lo0); idx.add(li0); idx.add(lo1)
+            idx.add(lo1); idx.add(li0); idx.add(li1)
+
+            val ro0 = st * ring + slices; val ro1 = (st + 1) * ring + slices
+            val ri0 = innerOffset + ro0; val ri1 = innerOffset + ro1
+            idx.add(ro0); idx.add(ro1); idx.add(ri0)
+            idx.add(ro1); idx.add(ri1); idx.add(ri0)
+        }
+
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /** Smooth high-segment sphere with outward CCW winding and clean spherical UVs. */
+    fun createSphereMesh(stacks: Int = 14, slices: Int = 18): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks
+            val phi = v * PI.toFloat()
             val y = cos(phi) * 0.5f
             val r = sin(phi) * 0.5f
             for (sl in 0..slices) {
-                val theta = (sl.toFloat() / slices) * 2f * PI.toFloat()
-                val x = cos(theta) * r
-                val z = sin(theta) * r
-                val nx = cos(theta) * sin(phi)
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val x = sin(theta) * r
+                val z = cos(theta) * r
+                val nx = sin(theta) * sin(phi)
                 val ny = cos(phi)
-                val nz = sin(theta) * sin(phi)
-                verts.addAll(listOf(x, y, z, nx, ny, nz, 1f, 1f, 1f))
+                val nz = cos(theta) * sin(phi)
+                verts.addAll(listOf(x, y, z, nx, ny, nz, 1f, 1f, 1f, u, v))
             }
         }
         val ring = slices + 1
@@ -219,35 +688,105 @@ object MeshFactory {
         return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
     }
 
-    /** Closed tapered cylinder for anatomical limbs, rifle barrels, scopes & vehicle wheels. */
-    fun createLimbCylinderMesh(sides: Int = 10, topScale: Float = 0.92f): GpuMesh {
+    /** Iconic PUBG Cast-Iron Frying Pan (concave skillet dish + sloped rim + cast-iron handle). */
+    fun createFryingPanMesh(slices: Int = 22): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        val rings = arrayOf(
+            floatArrayOf(0.00f, -0.05f, -0.10f),
+            floatArrayOf(0.38f, -0.05f, -0.10f),
+            floatArrayOf(0.48f, 0.08f, 0.02f),
+            floatArrayOf(0.51f, 0.08f, 0.05f)
+        )
+        for (r in rings) {
+            for (sl in 0..slices) {
+                val a = (sl.toFloat() / slices) * 2f * PI.toFloat()
+                val cx = cos(a); val cy = sin(a)
+                val nx = if (r[0] > 0.39f) -cx * 0.45f else 0f
+                val ny = if (r[0] > 0.39f) -cy * 0.45f else 0f
+                verts.addAll(listOf(cx * r[0], cy * r[0], r[1], nx, ny, 0.9f, 1f, 1f, 1f, 0.5f + cx * r[0], 0.5f + cy * r[0]))
+            }
+        }
+        val stride = slices + 1
+        for (r in 0 until rings.size - 1) {
+            for (sl in 0 until slices) {
+                val a = r * stride + sl
+                val b = a + 1
+                val c = a + stride
+                val d = c + 1
+                idx.add(a); idx.add(b); idx.add(c)
+                idx.add(b); idx.add(d); idx.add(c)
+            }
+        }
+        val backStart = verts.size / 11
+        for (r in rings) {
+            for (sl in 0..slices) {
+                val a = (sl.toFloat() / slices) * 2f * PI.toFloat()
+                val cx = cos(a); val cy = sin(a)
+                val nx = if (r[0] > 0.39f) cx * 0.45f else 0f
+                val ny = if (r[0] > 0.39f) cy * 0.45f else 0f
+                verts.addAll(listOf(cx * r[0], cy * r[0], r[2], nx, ny, -0.9f, 1f, 1f, 1f, 0.5f + cx * r[0], 0.5f + cy * r[0]))
+            }
+        }
+        for (r in 0 until rings.size - 1) {
+            for (sl in 0 until slices) {
+                val a = backStart + r * stride + sl
+                val b = a + 1
+                val c = a + stride
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        fun addQuad(p0: FloatArray, p1: FloatArray, p2: FloatArray, p3: FloatArray, nx: Float, ny: Float, nz: Float) {
+            val b = verts.size / 11
+            val uvs = arrayOf(floatArrayOf(0f, 1f), floatArrayOf(1f, 1f), floatArrayOf(1f, 0f), floatArrayOf(0f, 0f))
+            val pts = listOf(p0, p1, p2, p3)
+            for (k in 0..3) {
+                val p = pts[k]
+                verts.addAll(listOf(p[0], p[1], p[2], nx, ny, nz, 1f, 1f, 1f, uvs[k][0], uvs[k][1]))
+            }
+            idx.add(b); idx.add(b + 1); idx.add(b + 2)
+            idx.add(b); idx.add(b + 2); idx.add(b + 3)
+        }
+        val hw = 0.085f; val y0 = -0.46f; val y1 = -1.08f; val z0 = -0.02f; val z1 = 0.07f
+        addQuad(floatArrayOf(-hw, y1, z1), floatArrayOf(hw, y1, z1), floatArrayOf(hw, y0, z1), floatArrayOf(-hw, y0, z1), 0f, 0f, 1f)
+        addQuad(floatArrayOf(hw, y1, z0), floatArrayOf(-hw, y1, z0), floatArrayOf(-hw, y0, z0), floatArrayOf(hw, y0, z0), 0f, 0f, -1f)
+        addQuad(floatArrayOf(hw, y1, z1), floatArrayOf(hw, y1, z0), floatArrayOf(hw, y0, z0), floatArrayOf(hw, y0, z1), 1f, 0f, 0f)
+        addQuad(floatArrayOf(-hw, y1, z0), floatArrayOf(-hw, y1, z1), floatArrayOf(-hw, y0, z1), floatArrayOf(-hw, y0, z0), -1f, 0f, 0f)
+        addQuad(floatArrayOf(-hw, y1, z0), floatArrayOf(hw, y1, z0), floatArrayOf(hw, y1, z1), floatArrayOf(-hw, y1, z1), 0f, -1f, 0f)
+        return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
+    }
+
+    /** Closed tapered cylinder for rifle barrels, scopes, vehicle wheels & studio turntable pedestal. */
+    fun createLimbCylinderMesh(sides: Int = 16, topScale: Float = 0.92f): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         for (i in 0..sides) {
-            val a = (i.toFloat() / sides) * 2f * PI.toFloat()
-            val cx = cos(a); val cz = sin(a)
-            verts.addAll(listOf(cx * 0.5f, -0.5f, cz * 0.5f, cx, 0f, cz, 1f, 1f, 1f))
-            verts.addAll(listOf(cx * 0.5f * topScale, 0.5f, cz * 0.5f * topScale, cx, 0f, cz, 1f, 1f, 1f))
+            val u = i.toFloat() / sides
+            val a = (u - 0.5f) * 2f * PI.toFloat()
+            val sx = sin(a); val cz = cos(a)
+            verts.addAll(listOf(sx * 0.5f, -0.5f, cz * 0.5f, sx, 0f, cz, 1f, 1f, 1f, u, 1f))
+            verts.addAll(listOf(sx * 0.5f * topScale, 0.5f, cz * 0.5f * topScale, sx, 0f, cz, 1f, 1f, 1f, u, 0f))
         }
         for (i in 0 until sides) {
             val b = i * 2
             idx.add(b); idx.add(b + 2); idx.add(b + 1)
             idx.add(b + 1); idx.add(b + 2); idx.add(b + 3)
         }
-        // Caps
-        val botCenter = verts.size / 9
-        verts.addAll(listOf(0f, -0.5f, 0f, 0f, -1f, 0f, 1f, 1f, 1f))
-        val topCenter = verts.size / 9
-        verts.addAll(listOf(0f, 0.5f, 0f, 0f, 1f, 0f, 1f, 1f, 1f))
+        val botCenter = verts.size / 11
+        verts.addAll(listOf(0f, -0.5f, 0f, 0f, -1f, 0f, 1f, 1f, 1f, 0.5f, 0.5f))
+        val topCenter = verts.size / 11
+        verts.addAll(listOf(0f, 0.5f, 0f, 0f, 1f, 0f, 1f, 1f, 1f, 0.5f, 0.5f))
         for (i in 0 until sides) {
             val b = i * 2
-            idx.add(botCenter); idx.add(b); idx.add(b + 2)
-            idx.add(topCenter); idx.add(b + 3); idx.add(b + 1)
+            idx.add(botCenter); idx.add(b + 2); idx.add(b)
+            idx.add(topCenter); idx.add(b + 1); idx.add(b + 3)
         }
         return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
     }
 
-    fun createConeMesh(sides: Int = 7): GpuMesh {
+    fun createConeMesh(sides: Int = 8): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         for (i in 0 until sides) {
@@ -255,10 +794,10 @@ object MeshFactory {
             val a1 = ((i + 1).toFloat() / sides) * 2f * PI.toFloat()
             val am = (a0 + a1) * 0.5f
             val nx = cos(am); val nz = sin(am)
-            val base = verts.size / 9
-            verts.addAll(listOf(0f, 0.5f, 0f, nx * 0.8f, 0.6f, nz * 0.8f, 1f, 1f, 1f))
-            verts.addAll(listOf(cos(a0) * 0.5f, -0.5f, sin(a0) * 0.5f, nx * 0.8f, 0.4f, nz * 0.8f, 1f, 1f, 1f))
-            verts.addAll(listOf(cos(a1) * 0.5f, -0.5f, sin(a1) * 0.5f, nx * 0.8f, 0.4f, nz * 0.8f, 1f, 1f, 1f))
+            val base = verts.size / 11
+            verts.addAll(listOf(0f, 0.5f, 0f, nx * 0.8f, 0.6f, nz * 0.8f, 1f, 1f, 1f, 0.5f, 0f))
+            verts.addAll(listOf(cos(a0) * 0.5f, -0.5f, sin(a0) * 0.5f, nx * 0.8f, 0.4f, nz * 0.8f, 1f, 1f, 1f, 0f, 1f))
+            verts.addAll(listOf(cos(a1) * 0.5f, -0.5f, sin(a1) * 0.5f, nx * 0.8f, 0.4f, nz * 0.8f, 1f, 1f, 1f, 1f, 1f))
             idx.add(base); idx.add(base + 2); idx.add(base + 1)
         }
         return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
@@ -268,10 +807,11 @@ object MeshFactory {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         for (i in 0..sides) {
-            val a = (i.toFloat() / sides) * 2f * PI.toFloat()
+            val u = i.toFloat() / sides
+            val a = u * 2f * PI.toFloat()
             val x = cos(a); val z = sin(a)
-            verts.addAll(listOf(x, 0f, z, x, 0f, z, 1f, 1f, 1f))
-            verts.addAll(listOf(x, 1f, z, x, 0f, z, 1f, 1f, 1f))
+            verts.addAll(listOf(x, 0f, z, x, 0f, z, 1f, 1f, 1f, u, 1f))
+            verts.addAll(listOf(x, 1f, z, x, 0f, z, 1f, 1f, 1f, u, 0f))
         }
         for (i in 0 until sides) {
             val b = i * 2
@@ -284,10 +824,10 @@ object MeshFactory {
     fun createWaterPlane(): GpuMesh {
         val s = 1800f
         val verts = floatArrayOf(
-            -s, 0f, -s, 0f, 1f, 0f, 1f, 1f, 1f,
-            s, 0f, -s, 0f, 1f, 0f, 1f, 1f, 1f,
-            s, 0f, s, 0f, 1f, 0f, 1f, 1f, 1f,
-            -s, 0f, s, 0f, 1f, 0f, 1f, 1f, 1f
+            -s, 0f, -s, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 0f,
+             s, 0f, -s, 0f, 1f, 0f, 1f, 1f, 1f, 1f, 0f,
+             s, 0f,  s, 0f, 1f, 0f, 1f, 1f, 1f, 1f, 1f,
+            -s, 0f,  s, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 1f
         )
         val idx = intArrayOf(0, 2, 1, 0, 3, 2)
         return uploadInterleaved(verts, idx)

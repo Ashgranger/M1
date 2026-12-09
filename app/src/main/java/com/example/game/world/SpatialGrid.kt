@@ -34,6 +34,7 @@ data class WorldAabb(
     val colorRgb: FloatArray = floatArrayOf(0.5f, 0.5f, 0.55f),
     val entityRefId: Int = -1,
     val rampAxis: Int = 0, // 0 none, 1 +X slope, -1 -X slope, 2 +Z slope, -2 -Z slope
+    val materialId: Int = 8, // Default MAT_CONCRETE
     var active: Boolean = true
 ) {
     val centerX: Float get() = (minX + maxX) * 0.5f

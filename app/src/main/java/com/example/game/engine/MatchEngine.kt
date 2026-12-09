@@ -156,8 +156,8 @@ class MatchEngine(
             name = saveData.playerName.ifBlank { "OPERATIVE" },
             isHuman = true,
             personality = BotPersonality.AGGRESSIVE,
-            skinPrimaryRgb = skin?.primaryRgb ?: floatArrayOf(0.16f, 0.24f, 0.36f),
-            skinAccentRgb = skin?.accentRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f),
+            skinPrimaryRgb = skin?.primaryRgb ?: floatArrayOf(0.91f, 0.89f, 0.84f),
+            skinAccentRgb = skin?.accentRgb ?: floatArrayOf(0.72f, 0.11f, 0.14f),
             parachuteRgb = chute?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f),
             trailRgb = trail?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f)
         ).apply {

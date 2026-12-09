@@ -3,12 +3,10 @@ package com.example.game.render
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
-import com.example.game.config.WeaponClass
 import com.example.game.config.WorldConfig
 import com.example.game.engine.MatchEngine
 import com.example.game.engine.ScopeMode
 import com.example.game.engine.ScreenDamageNumber
-import com.example.game.entities.Actor
 import com.example.game.entities.DropPhase
 import com.example.game.world.InstancedProp
 import java.nio.ByteBuffer
@@ -17,12 +15,11 @@ import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 // ============================================================================
-// SECTION: 3D RENDERER — Articulated Tactical Soldiers, GTA Roads & PUBG World
+// SECTION: 3D WORLD RENDERER — PUBG-Mirror Soldiers, Textured City & PBR Shaders
 // ============================================================================
 
 class ZoneZeroRenderer(
@@ -37,6 +34,9 @@ class ZoneZeroRenderer(
 
     private lateinit var terrainMesh: GpuMesh
     private lateinit var roadMesh: GpuMesh
+    private lateinit var soldierMeshes: SoldierMeshes
+    private lateinit var soldierTextures: SoldierTextures
+    private lateinit var soldierRenderer: SoldierRenderer
     private lateinit var cubeMesh: GpuMesh
     private lateinit var sphereMesh: GpuMesh
     private lateinit var limbMesh: GpuMesh
@@ -81,10 +81,13 @@ class ZoneZeroRenderer(
 
             terrainMesh = MeshFactory.createTerrainMesh(engine.world.terrain, 112)
             roadMesh = MeshFactory.createRoadNetworkMesh(engine.world.terrain, engine.world.roadNetwork)
-            cubeMesh = MeshFactory.createUnitCube()
-            sphereMesh = MeshFactory.createSphereMesh(7, 10)
-            limbMesh = MeshFactory.createLimbCylinderMesh(9, 0.88f)
-            coneMesh = MeshFactory.createConeMesh(7)
+            soldierMeshes = SoldierMeshes()
+            soldierTextures = SoldierTextures()
+            soldierRenderer = SoldierRenderer(soldierMeshes, soldierTextures)
+            cubeMesh = soldierMeshes.cube
+            sphereMesh = soldierMeshes.sphere
+            limbMesh = soldierMeshes.cylinder
+            coneMesh = MeshFactory.createConeMesh(8)
             cylinderMesh = MeshFactory.createOpenCylinder(48)
             waterMesh = MeshFactory.createWaterPlane()
 
@@ -138,7 +141,7 @@ class ZoneZeroRenderer(
             val shakeX = if (engine.cameraShake > 0.01f) (sin(elapsedSec * 73f) * engine.cameraShake * 0.22f) else 0f
             val shakeY = if (engine.cameraShake > 0.01f) (cos(elapsedSec * 91f) * engine.cameraShake * 0.18f) else 0f
 
-            val eyeHeight = if (obs.isCrouching) 1.08f else 1.60f
+            val eyeHeight = if (obs.isCrouching) 1.08f else 1.62f
             val anchorX = obs.x
             val anchorY = obs.y + eyeHeight
             val anchorZ = obs.z
@@ -156,16 +159,16 @@ class ZoneZeroRenderer(
                 Matrix.setLookAtM(viewMat, 0, camX, camY, camZ, camX + lookDx * 40f, camY + lookDy * 40f, camZ + lookDz * 40f, 0f, 1f, 0f)
                 camFwdX = lookDx; camFwdY = lookDy; camFwdZ = lookDz
             } else {
-                // PUBG / GTA classic over-the-right-shoulder camera with anti-clipping collision
+                // Classic PUBG / GTA over-the-right-shoulder camera with anti-clipping raycast
                 val desiredBack = when {
-                    obs.dropPhase == DropPhase.FREEFALL || obs.dropPhase == DropPhase.PARACHUTE -> 8.4f
-                    obs.vehicleId >= 0 -> 9.0f
-                    obs.isAiming -> 2.15f
-                    else -> 4.1f
+                    obs.dropPhase == DropPhase.FREEFALL || obs.dropPhase == DropPhase.PARACHUTE -> 8.2f
+                    obs.vehicleId >= 0 -> 8.8f
+                    obs.isAiming -> 2.05f
+                    else -> 3.65f // Slightly tighter PUBG camera so detailed soldier gear, frying pan & helmet shine!
                 }
-                val shoulderOffset = if (obs.vehicleId >= 0 || obs.dropPhase != DropPhase.LANDED) 0f else 0.78f
+                val shoulderOffset = if (obs.vehicleId >= 0 || obs.dropPhase != DropPhase.LANDED) 0f else 0.72f
                 val targetCamX = anchorX - lookDx * desiredBack + rightX * shoulderOffset
-                val targetCamY = anchorY - lookDy * desiredBack + (if (obs.vehicleId >= 0) 2.2f else 0.45f)
+                val targetCamY = anchorY - lookDy * desiredBack + (if (obs.vehicleId >= 0) 2.2f else 0.40f)
                 val targetCamZ = anchorZ - lookDz * desiredBack + rightZ * shoulderOffset
 
                 val rayDx = targetCamX - anchorX
@@ -201,18 +204,18 @@ class ZoneZeroRenderer(
             // 1. Sky Gradient Dome
             drawSkyDome(sunDir)
 
-            // 2. Lit Pass: Terrain, Paved Asphalt Roads, Buildings, Streetlamps, Vehicles & Realistic Soldiers
+            // 2. PBR-Lit Pass: Textured Terrain, Asphalt Roads, Skyscrapers, Vehicles & PUBG-Mirror Soldiers
             GLES30.glUseProgram(litProgram)
             bindLightingUniforms(litProgram, sunDir, flashlightFlag, shadowFlag, quality.drawDistance)
 
-            // 2a. Island Terrain & Paved Road Network
+            // 2a. Textured Island Terrain & Grainy Paved Asphalt Highway Network
             Matrix.setIdentityM(modelMat, 0)
-            drawLitMesh(terrainMesh, modelMat, 1f, 1f, 1f, useOverride = 0f)
+            drawLitMesh(terrainMesh, modelMat, 1f, 1f, 1f, useOverride = 0f, materialId = MaterialIds.MAT_TERRAIN)
             GLES30.glDisable(GLES30.GL_CULL_FACE)
-            drawLitMesh(roadMesh, modelMat, 1f, 1f, 1f, useOverride = 0f)
+            drawLitMesh(roadMesh, modelMat, 1f, 1f, 1f, useOverride = 0f, materialId = MaterialIds.MAT_ASPHALT)
             GLES30.glEnable(GLES30.GL_CULL_FACE)
 
-            // 2b. Enterable City Towers, Houses, Bridges, Sidewalks, Crates & Barrels
+            // 2b. Procedurally Textured GTA Skyscrapers, Brick Houses, Concrete Bridges, Crates & Barrels
             val maxBuildSq = (quality.drawDistance * 0.95f).let { it * it }
             val boxes = engine.world.spatialGrid.allColliders
             for (i in 0 until boxes.size) {
@@ -229,7 +232,7 @@ class ZoneZeroRenderer(
                 } else {
                     Matrix.scaleM(modelMat, 0, b.sizeX, b.sizeY, b.sizeZ)
                 }
-                drawLitMesh(cubeMesh, modelMat, b.colorRgb[0], b.colorRgb[1], b.colorRgb[2], 1f)
+                drawLitMesh(cubeMesh, modelMat, b.colorRgb[0], b.colorRgb[1], b.colorRgb[2], 1f, materialId = b.materialId)
             }
 
             // 2c. Downtown Streetlamps
@@ -239,13 +242,13 @@ class ZoneZeroRenderer(
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, lamp[0], lamp[1] + 3.2f, lamp[2])
                 Matrix.scaleM(modelMat, 0, 0.22f, 6.4f, 0.22f)
-                drawLitMesh(limbMesh, modelMat, 0.22f, 0.24f, 0.26f, 1f)
+                drawLitMesh(limbMesh, modelMat, 0.22f, 0.24f, 0.26f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
 
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, lamp[0], lamp[1] + 6.45f, lamp[2])
                 Matrix.scaleM(modelMat, 0, 0.7f, 0.26f, 0.7f)
-                val glow = if (tod.isNight) 1.0f else 0.72f
-                drawLitMesh(cubeMesh, modelMat, glow, glow * 0.88f, glow * 0.55f, 1f)
+                val glow = if (tod.isNight) 1.0f else 0.76f
+                drawLitMesh(soldierMeshes.beveledBox, modelMat, glow, glow * 0.88f, glow * 0.55f, 1f, materialId = MaterialIds.MAT_VISOR_GLASS)
             }
 
             // 2d. Concealment Bushes
@@ -255,10 +258,10 @@ class ZoneZeroRenderer(
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, b.x, b.y + 0.85f, b.z)
                 Matrix.scaleM(modelMat, 0, b.radius * 1.55f, 1.7f, b.radius * 1.55f)
-                drawLitMesh(sphereMesh, modelMat, 0.20f, 0.34f, 0.16f, 1f)
+                drawLitMesh(sphereMesh, modelMat, 0.20f, 0.34f, 0.16f, 1f, materialId = MaterialIds.MAT_TERRAIN)
             }
 
-            // 2e. Realistic GTA/PUBG SUVs & Off-Road Trucks
+            // 2e. Clear-Coat GTA/PUBG SUVs & Tactical Off-Road 4x4s
             for (v in engine.world.vehicles) {
                 if (v.exploded) continue
                 if (!isInFrustumAndRange(v.x, v.z, maxBuildSq, 6f)) continue
@@ -275,16 +278,16 @@ class ZoneZeroRenderer(
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, d.x, d.y + 0.9f, d.z)
                 Matrix.scaleM(modelMat, 0, 1.85f, 1.85f, 1.85f)
-                drawLitMesh(cubeMesh, modelMat, if (d.looted) 0.34f else 0.78f, if (d.looted) 0.34f else 0.14f, if (d.looted) 0.36f else 0.16f, 1f)
+                drawLitMesh(soldierMeshes.beveledBox, modelMat, if (d.looted) 0.34f else 0.78f, if (d.looted) 0.34f else 0.14f, if (d.looted) 0.36f else 0.16f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, d.x, d.y + 1.82f, d.z)
                 Matrix.scaleM(modelMat, 0, 1.92f, 0.22f, 1.92f)
-                drawLitMesh(cubeMesh, modelMat, 0.14f, 0.36f, 0.68f, 1f)
+                drawLitMesh(soldierMeshes.beveledBox, modelMat, 0.14f, 0.36f, 0.68f, 1f, materialId = MaterialIds.MAT_CLOTH)
                 if (!d.landed) {
                     Matrix.setIdentityM(modelMat, 0)
                     Matrix.translateM(modelMat, 0, d.x, d.y + 5.2f, d.z)
                     Matrix.scaleM(modelMat, 0, 4.8f, 1.4f, 4.8f)
-                    drawLitMesh(sphereMesh, modelMat, 0.85f, 0.82f, 0.72f, 1f)
+                    drawLitMesh(sphereMesh, modelMat, 0.85f, 0.82f, 0.72f, 1f, materialId = MaterialIds.MAT_CLOTH)
                 }
             }
 
@@ -298,23 +301,27 @@ class ZoneZeroRenderer(
                 Matrix.translateM(modelMat, 0, item.x, item.y + 0.24f + bob, item.z)
                 Matrix.rotateM(modelMat, 0, elapsedSec * 55f + item.id * 17f, 0f, 1f, 0f)
                 Matrix.scaleM(modelMat, 0, 0.72f, 0.30f, 0.42f)
-                drawLitMesh(cubeMesh, modelMat, item.rarity.rgb[0], item.rarity.rgb[1], item.rarity.rgb[2], 1f)
+                drawLitMesh(soldierMeshes.beveledBox, modelMat, item.rarity.rgb[0], item.rarity.rgb[1], item.rarity.rgb[2], 1f, materialId = MaterialIds.MAT_GUNMETAL)
             }
 
-            // 2i. Realistic Articulated PUBG/GTA Tactical Soldiers (with visible Lv1-3 helmets, vests & backpacks!)
+            // 2i. High-Detail PUBG-Mirror Tactical Soldiers (shared SoldierRenderer with automatic distance LOD!)
             val maxActorSq = quality.drawDistance * quality.drawDistance
+            val ultraDistSq = 50f * 50f
             for (i in 0 until engine.actors.size) {
                 val a = engine.actors[i]
                 if (a.dropPhase == DropPhase.IN_PLANE || a.vehicleId >= 0) continue
                 if (!a.alive && a.deathTimer > 6f) continue
                 if (a === obs && scopeMode != ScopeMode.NONE) continue
                 if (!isInFrustumAndRange(a.x, a.z, maxActorSq, 3f)) continue
-                drawRealisticSoldier(a)
+                val dx = a.x - camX; val dz = a.z - camZ
+                val ultra = (a === obs) || (dx * dx + dz * dz < ultraDistSq)
+                soldierRenderer.drawActor(a, elapsedSec, ultraDetail = ultra, litProgram = litProgram, viewProjMat = viewProjMat)
             }
 
             // 3. Instanced Trees & Rocks (single instanced draw call per mesh with LOD & frustum culling)
             GLES30.glUseProgram(instProgram)
             bindLightingUniforms(instProgram, sunDir, flashlightFlag, shadowFlag, quality.drawDistance)
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_TERRAIN)
             GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(instProgram, "uViewProj"), 1, false, viewProjMat, 0)
             drawInstancedProps(limbMesh, treeTrunkInstVbo, engine.world.treeTrunks, quality.drawDistance * 0.85f, quality.treeDensity)
             drawInstancedProps(coneMesh, treeCanopyInstVbo, engine.world.treeCanopies, quality.drawDistance * 0.92f, quality.treeDensity)
@@ -415,201 +422,42 @@ class ZoneZeroRenderer(
         }
     }
 
-    /** Realistic PUBG/GTA Articulated Tactical Soldier with Visible Lv1-3 Helmets, Vests, Backpacks & Detailed Weapons! */
-    private fun drawRealisticSoldier(a: Actor) {
-        val yawDeg = Math.toDegrees(a.yaw.toDouble()).toFloat()
-        val crouchDrop = if (a.isCrouching) -0.34f else 0f
-        val isMoving = sqrt(a.vx * a.vx + a.vz * a.vz) > 0.6f
-        val stride = if (a.alive && isMoving) sin(a.animTime) * (if (a.isSprinting) 34f else 22f) else 0f
-        val kneeBendL = if (a.alive && isMoving) max(0f, -sin(a.animTime)) * 28f else if (a.isCrouching) 32f else 0f
-        val kneeBendR = if (a.alive && isMoving) max(0f, sin(a.animTime)) * 28f else if (a.isCrouching) 32f else 0f
-        val deathAngle = if (!a.alive) (a.deathTimer * 260f).coerceAtMost(88f) else 0f
-
-        val jacket = a.skinPrimaryRgb
-        val pantsR = (jacket[0] * 0.55f + 0.14f).coerceIn(0.12f, 0.55f)
-        val pantsG = (jacket[1] * 0.55f + 0.14f).coerceIn(0.12f, 0.55f)
-        val pantsB = (jacket[2] * 0.50f + 0.12f).coerceIn(0.10f, 0.50f)
-        val skinR = 0.80f; val skinG = 0.64f; val skinB = 0.52f
-        val bootR = 0.14f; val bootG = 0.13f; val bootB = 0.12f
-
-        fun drawPart(
-            mesh: GpuMesh,
-            ox: Float, oy: Float, oz: Float,
-            sx: Float, sy: Float, sz: Float,
-            rotX: Float, rotY: Float, rotZ: Float,
-            r: Float, g: Float, b: Float
-        ) {
-            Matrix.setIdentityM(modelMat, 0)
-            Matrix.translateM(modelMat, 0, a.x, a.y + crouchDrop, a.z)
-            Matrix.rotateM(modelMat, 0, yawDeg, 0f, 1f, 0f)
-            if (deathAngle > 0f) Matrix.rotateM(modelMat, 0, deathAngle, 1f, 0f, 0f)
-            Matrix.translateM(modelMat, 0, ox, oy, oz)
-            if (rotY != 0f) Matrix.rotateM(modelMat, 0, rotY, 0f, 1f, 0f)
-            if (rotX != 0f) Matrix.rotateM(modelMat, 0, rotX, 1f, 0f, 0f)
-            if (rotZ != 0f) Matrix.rotateM(modelMat, 0, rotZ, 0f, 0f, 1f)
-            Matrix.scaleM(modelMat, 0, sx, sy, sz)
-            drawLitMesh(mesh, modelMat, r, g, b, 1f)
-        }
-
-        // 1. Articulated Legs (Thighs + Kneepads + Shins + Combat Boots)
-        val hipY = 0.84f
-        val thighLen = 0.42f
-        val shinLen = 0.40f
-        // Left Leg
-        drawPart(limbMesh, -0.14f, hipY - 0.18f, sin(Math.toRadians(stride.toDouble())).toFloat() * 0.08f, 0.18f, thighLen, 0.19f, stride, 0f, 0f, pantsR, pantsG, pantsB)
-        drawPart(sphereMesh, -0.14f, hipY - 0.39f, sin(Math.toRadians(stride.toDouble())).toFloat() * 0.16f, 0.16f, 0.15f, 0.17f, 0f, 0f, 0f, 0.18f, 0.19f, 0.18f) // Tactical kneepad
-        drawPart(limbMesh, -0.14f, 0.24f, sin(Math.toRadians((stride - kneeBendL).toDouble())).toFloat() * 0.12f, 0.14f, shinLen, 0.15f, stride - kneeBendL, 0f, 0f, pantsR * 0.85f, pantsG * 0.85f, pantsB * 0.85f)
-        drawPart(cubeMesh, -0.14f, 0.07f, 0.04f + sin(Math.toRadians((stride - kneeBendL).toDouble())).toFloat() * 0.16f, 0.15f, 0.14f, 0.28f, 0f, 0f, 0f, bootR, bootG, bootB)
-        // Right Leg
-        drawPart(limbMesh, 0.14f, hipY - 0.18f, sin(Math.toRadians(-stride.toDouble())).toFloat() * 0.08f, 0.18f, thighLen, 0.19f, -stride, 0f, 0f, pantsR, pantsG, pantsB)
-        drawPart(sphereMesh, 0.14f, hipY - 0.39f, sin(Math.toRadians(-stride.toDouble())).toFloat() * 0.16f, 0.16f, 0.15f, 0.17f, 0f, 0f, 0f, 0.18f, 0.19f, 0.18f)
-        drawPart(limbMesh, 0.14f, 0.24f, sin(Math.toRadians((-stride - kneeBendR).toDouble())).toFloat() * 0.12f, 0.14f, shinLen, 0.15f, -stride - kneeBendR, 0f, 0f, pantsR * 0.85f, pantsG * 0.85f, pantsB * 0.85f)
-        drawPart(cubeMesh, 0.14f, 0.07f, 0.04f + sin(Math.toRadians((-stride - kneeBendR).toDouble())).toFloat() * 0.16f, 0.15f, 0.14f, 0.28f, 0f, 0f, 0f, bootR, bootG, bootB)
-
-        // 2. Pelvis, Utility Belt & Sculpted Torso (Combat Shirt/Jacket)
-        drawPart(limbMesh, 0f, 0.88f, 0f, 0.42f, 0.16f, 0.26f, 0f, 0f, 0f, 0.16f, 0.15f, 0.13f) // Tactical belt
-        drawPart(limbMesh, 0f, 1.18f, 0f, 0.46f, 0.52f, 0.28f, 0f, 0f, 0f, jacket[0], jacket[1], jacket[2])
-        // Rounded Shoulders
-        drawPart(sphereMesh, -0.26f, 1.38f, 0f, 0.20f, 0.20f, 0.20f, 0f, 0f, 0f, jacket[0], jacket[1], jacket[2])
-        drawPart(sphereMesh, 0.26f, 1.38f, 0f, 0.20f, 0.20f, 0.20f, 0f, 0f, 0f, jacket[0], jacket[1], jacket[2])
-
-        // 3. VISIBLE PUBG BALLISTIC ARMOR VEST (Scales clearly with Lv 1, 2, 3!)
-        val vestLvl = a.armorLevel
-        if (vestLvl > 0) {
-            val (vr, vg, vb) = when (vestLvl) {
-                1 -> Triple(0.32f, 0.36f, 0.28f) // Lv1 Olive Police Kevlar
-                2 -> Triple(0.46f, 0.42f, 0.32f) // Lv2 Tan Military Plate Carrier
-                else -> Triple(0.16f, 0.17f, 0.20f) // Lv3 Heavy Dark-Steel Armored Vest
-            }
-            val thickness = 0.30f + vestLvl * 0.03f
-            drawPart(cubeMesh, 0f, 1.19f, 0f, 0.46f + vestLvl * 0.02f, 0.44f, thickness, 0f, 0f, 0f, vr, vg, vb)
-            // Front Magazine Pouches on Plate Carrier
-            drawPart(cubeMesh, -0.10f, 1.07f, thickness * 0.54f, 0.10f, 0.14f, 0.06f, 0f, 0f, 0f, vr * 0.8f, vg * 0.8f, vb * 0.8f)
-            drawPart(cubeMesh, 0.02f, 1.07f, thickness * 0.54f, 0.10f, 0.14f, 0.06f, 0f, 0f, 0f, vr * 0.8f, vg * 0.8f, vb * 0.8f)
-            drawPart(cubeMesh, 0.14f, 1.07f, thickness * 0.54f, 0.10f, 0.14f, 0.06f, 0f, 0f, 0f, vr * 0.8f, vg * 0.8f, vb * 0.8f)
-            if (vestLvl == 3) {
-                // Heavy shoulder pauldrons & neck collar on Lv3 Armor
-                drawPart(cubeMesh, 0f, 1.44f, -0.02f, 0.26f, 0.09f, 0.24f, 0f, 0f, 0f, 0.20f, 0.22f, 0.25f)
-            }
-        }
-
-        // 4. VISIBLE TACTICAL BACKPACK (Lv 1 / Lv 2 / Lv 3) + Slung Secondary Weapon
-        val packLvl = a.backpackLevel
-        val packScale = 0.85f + packLvl * 0.18f
-        val (pr, pg, pb) = when (packLvl) {
-            0 -> Triple(0.28f, 0.30f, 0.26f) // Compact hydration pouch
-            1 -> Triple(0.48f, 0.42f, 0.30f) // Lv1 Tan Daypack
-            2 -> Triple(0.26f, 0.34f, 0.22f) // Lv2 Olive Tactical Rucksack
-            else -> Triple(0.18f, 0.20f, 0.23f) // Lv3 Heavy Spec-Ops Pack
-        }
-        drawPart(cubeMesh, 0f, 1.20f, -0.22f, 0.30f * packScale, 0.40f * packScale, 0.16f * packScale, 0f, 0f, 0f, pr, pg, pb)
-        if (a.weaponSlots.count { it != null } >= 2) {
-            // Slung secondary rifle across the backpack!
-            drawPart(limbMesh, 0.04f, 1.24f, -0.30f, 0.07f, 0.82f, 0.08f, 0f, 0f, 36f, 0.16f, 0.17f, 0.19f)
-        }
-
-        // 5. Neck, Sculpted Head & VISIBLE PUBG HELMET (Lv0 Cap / Lv1 Moto / Lv2 Military / Lv3 Spetsnaz Visor!)
-        drawPart(limbMesh, 0f, 1.48f, 0f, 0.13f, 0.12f, 0.13f, 0f, 0f, 0f, skinR * 0.92f, skinG * 0.92f, skinB * 0.92f)
-        drawPart(sphereMesh, 0f, 1.63f, 0.01f, 0.27f, 0.30f, 0.28f, 0f, 0f, 0f, skinR, skinG, skinB)
-        // Tactical sunglasses / eyes band
-        drawPart(cubeMesh, 0f, 1.65f, 0.13f, 0.19f, 0.055f, 0.04f, 0f, 0f, 0f, 0.08f, 0.09f, 0.11f)
-
-        when (a.helmetLevel) {
-            0 -> {
-                // Tactical baseball cap / hair crown
-                drawPart(sphereMesh, 0f, 1.69f, -0.01f, 0.28f, 0.18f, 0.29f, 0f, 0f, 0f, 0.18f, 0.20f, 0.22f)
-                drawPart(cubeMesh, 0f, 1.69f, 0.15f, 0.18f, 0.03f, 0.12f, 10f, 0f, 0f, 0.16f, 0.18f, 0.20f)
-            }
-            1 -> {
-                // Lv1 Motorcycle Helmet (smooth olive-gray dome)
-                drawPart(sphereMesh, 0f, 1.67f, -0.01f, 0.33f, 0.28f, 0.34f, 0f, 0f, 0f, 0.34f, 0.39f, 0.34f)
-            }
-            2 -> {
-                // Lv2 Military Ballistic MICH Helmet with rim
-                drawPart(sphereMesh, 0f, 1.68f, -0.01f, 0.35f, 0.27f, 0.36f, 0f, 0f, 0f, 0.26f, 0.32f, 0.22f)
-                drawPart(cubeMesh, 0f, 1.64f, 0.02f, 0.34f, 0.05f, 0.35f, 0f, 0f, 0f, 0.22f, 0.27f, 0.19f)
-            }
-            else -> {
-                // Lv3 Iconic PUBG Spetsnaz Helmet with full armored faceplate & narrow eye slit!
-                drawPart(sphereMesh, 0f, 1.68f, -0.01f, 0.37f, 0.31f, 0.38f, 0f, 0f, 0f, 0.17f, 0.19f, 0.22f)
-                drawPart(cubeMesh, 0f, 1.61f, 0.15f, 0.28f, 0.20f, 0.08f, 0f, 0f, 0f, 0.22f, 0.24f, 0.27f) // Welded face visor
-                drawPart(cubeMesh, 0f, 1.65f, 0.195f, 0.20f, 0.035f, 0.02f, 0f, 0f, 0f, 0.03f, 0.04f, 0.05f) // Eye slit
-            }
-        }
-
-        // 6. Articulated Arms (Upper Arm, Forearm, Tactical Gloves) & Detailed Multi-Part Weapon
-        val hasGun = a.activeWeapon() != null
-        val aimRaise = if (hasGun) (if (a.isAiming || a.shootAnimTimer > 0f) -78f else -52f) else -15f - stride * 0.5f
-        // Right shooting arm
-        drawPart(limbMesh, 0.28f, 1.22f, 0.06f, 0.13f, 0.32f, 0.13f, aimRaise * 0.65f, 0f, 0f, jacket[0], jacket[1], jacket[2])
-        drawPart(limbMesh, 0.24f, 1.15f, 0.26f, 0.11f, 0.30f, 0.11f, aimRaise, 0f, 0f, 0.15f, 0.15f, 0.16f)
-        // Left support arm cradling rifle handguard
-        val leftAim = if (hasGun) -64f else 15f + stride * 0.5f
-        drawPart(limbMesh, -0.26f, 1.22f, 0.08f, 0.13f, 0.32f, 0.13f, leftAim * 0.65f, 0f, 0f, jacket[0], jacket[1], jacket[2])
-        drawPart(limbMesh, -0.06f, 1.16f, 0.34f, 0.11f, 0.30f, 0.11f, leftAim, 26f, 0f, 0.15f, 0.15f, 0.16f)
-
-        // Detailed Multi-Part Weapon Model in Hands
-        a.activeWeapon()?.let { w ->
-            val gunR = 0.16f; val gunG = 0.17f; val gunB = 0.19f
-            val accent = w.rarity.rgb
-            val barrelLen = when (w.weaponClass) {
-                WeaponClass.SNIPER, WeaponClass.MARKSMAN -> 1.12f
-                WeaponClass.ROCKET_LAUNCHER -> 1.25f
-                WeaponClass.ASSAULT_RIFLE, WeaponClass.LMG, WeaponClass.SHOTGUN -> 0.85f
-                else -> 0.48f
-            }
-            // Receiver & Barrel
-            drawPart(cubeMesh, 0.16f, 1.20f, 0.46f, 0.09f, 0.13f, 0.44f, 0f, 0f, 0f, gunR, gunG, gunB)
-            drawPart(limbMesh, 0.16f, 1.23f, 0.46f + barrelLen * 0.45f, 0.055f, barrelLen, 0.055f, 90f, 0f, 0f, 0.12f, 0.12f, 0.14f)
-            // Magazine & Buttstock
-            drawPart(cubeMesh, 0.16f, 1.08f, 0.48f, 0.055f, 0.18f, 0.08f, 14f, 0f, 0f, accent[0] * 0.6f, accent[1] * 0.6f, accent[2] * 0.6f)
-            if (barrelLen > 0.6f) {
-                drawPart(cubeMesh, 0.16f, 1.18f, 0.18f, 0.07f, 0.12f, 0.24f, 0f, 0f, 0f, 0.22f, 0.19f, 0.16f)
-            }
-            // Visible Scope or Red Dot on Top Rail
-            if (w.hasScope) {
-                drawPart(limbMesh, 0.16f, 1.30f, 0.46f, 0.065f, 0.28f, 0.065f, 90f, 0f, 0f, 0.10f, 0.11f, 0.12f)
-            }
-            // Visible Silencer at Muzzle
-            if (w.isSilenced) {
-                drawPart(limbMesh, 0.16f, 1.23f, 0.56f + barrelLen * 0.85f, 0.075f, 0.26f, 0.075f, 90f, 0f, 0f, 0.10f, 0.10f, 0.11f)
-            }
-        }
-
-        // 7. Parachute Canopy & Harness Riser Lines while Dropping
-        if (a.dropPhase == DropPhase.PARACHUTE) {
-            drawPart(sphereMesh, 0f, 3.6f, 0f, 4.4f, 1.1f, 2.4f, 0f, 0f, 0f, a.parachuteRgb[0], a.parachuteRgb[1], a.parachuteRgb[2])
-            drawPart(limbMesh, -0.7f, 2.5f, 0f, 0.04f, 2.1f, 0.04f, 0f, 0f, -22f, 0.2f, 0.2f, 0.2f)
-            drawPart(limbMesh, 0.7f, 2.5f, 0f, 0.04f, 2.1f, 0.04f, 0f, 0f, 22f, 0.2f, 0.2f, 0.2f)
-        }
-    }
-
-    /** Realistic GTA/PUBG SUV / Tactical 4x4 with rounded wheels, cabin glass & headlights */
+    /** Detailed GTA/PUBG UAZ / Tactical SUV with clear-coat paint, reflective tinted cabin, steel bullbar, wheel rims & spare tire! */
     private fun drawTacticalVehicle(x: Float, y: Float, z: Float, yaw: Float, rgb: FloatArray) {
         val yd = Math.toDegrees(yaw.toDouble()).toFloat()
-        fun part(mesh: GpuMesh, ox: Float, oy: Float, oz: Float, sx: Float, sy: Float, sz: Float, rotZ: Float, r: Float, g: Float, b: Float) {
+        fun part(
+            mesh: GpuMesh, ox: Float, oy: Float, oz: Float,
+            sx: Float, sy: Float, sz: Float, rotZ: Float,
+            r: Float, g: Float, b: Float, matId: Int
+        ) {
             Matrix.setIdentityM(modelMat, 0)
             Matrix.translateM(modelMat, 0, x, y, z)
             Matrix.rotateM(modelMat, 0, yd, 0f, 1f, 0f)
             Matrix.translateM(modelMat, 0, ox, oy, oz)
             if (rotZ != 0f) Matrix.rotateM(modelMat, 0, rotZ, 0f, 0f, 1f)
             Matrix.scaleM(modelMat, 0, sx, sy, sz)
-            drawLitMesh(mesh, modelMat, r, g, b, 1f)
+            drawLitMesh(mesh, modelMat, r, g, b, 1f, materialId = matId)
         }
-        // Lower body, hood, cabin roof, tinted windows, grille/headlights, spare tire
-        part(cubeMesh, 0f, 0.88f, 0f, 2.25f, 0.78f, 4.55f, 0f, rgb[0], rgb[1], rgb[2])
-        part(cubeMesh, 0f, 1.62f, -0.32f, 1.98f, 0.78f, 2.35f, 0f, rgb[0] * 0.9f, rgb[1] * 0.9f, rgb[2] * 0.9f)
-        part(cubeMesh, 0f, 1.62f, -0.32f, 2.02f, 0.52f, 2.10f, 0f, 0.14f, 0.19f, 0.24f) // Tinted windows
-        part(cubeMesh, 0f, 0.86f, 2.30f, 1.95f, 0.32f, 0.10f, 0f, 0.14f, 0.14f, 0.16f) // Front grille
-        part(cubeMesh, -0.76f, 0.92f, 2.32f, 0.34f, 0.20f, 0.08f, 0f, 1.0f, 0.96f, 0.78f) // Headlight L
-        part(cubeMesh, 0.76f, 0.92f, 2.32f, 0.34f, 0.20f, 0.08f, 0f, 1.0f, 0.96f, 0.78f) // Headlight R
-        part(cubeMesh, -0.76f, 0.92f, -2.30f, 0.34f, 0.18f, 0.08f, 0f, 0.88f, 0.14f, 0.12f) // Taillight L
-        part(cubeMesh, 0.76f, 0.92f, -2.30f, 0.34f, 0.18f, 0.08f, 0f, 0.88f, 0.14f, 0.12f) // Taillight R
-        // 4 Round Cylinder Tires
-        part(limbMesh, -1.14f, 0.46f, 1.40f, 0.86f, 0.42f, 0.86f, 90f, 0.12f, 0.12f, 0.13f)
-        part(limbMesh, 1.14f, 0.46f, 1.40f, 0.86f, 0.42f, 0.86f, 90f, 0.12f, 0.12f, 0.13f)
-        part(limbMesh, -1.14f, 0.46f, -1.40f, 0.86f, 0.42f, 0.86f, 90f, 0.12f, 0.12f, 0.13f)
-        part(limbMesh, 1.14f, 0.46f, -1.40f, 0.86f, 0.42f, 0.86f, 90f, 0.12f, 0.12f, 0.13f)
+        // Beveled clear-coat SUV chassis & cabin roof
+        part(soldierMeshes.beveledBox, 0f, 0.90f, 0f, 2.26f, 0.78f, 4.58f, 0f, rgb[0], rgb[1], rgb[2], MaterialIds.MAT_CAR_PAINT)
+        part(soldierMeshes.beveledBox, 0f, 1.62f, -0.32f, 1.96f, 0.76f, 2.38f, 0f, rgb[0] * 0.92f, rgb[1] * 0.92f, rgb[2] * 0.92f, MaterialIds.MAT_CAR_PAINT)
+        // Reflective Tinted Windshield & Side Windows
+        part(soldierMeshes.beveledBox, 0f, 1.60f, -0.32f, 2.02f, 0.50f, 2.12f, 0f, 0.08f, 0.13f, 0.18f, MaterialIds.MAT_VISOR_GLASS)
+        // Front Steel Bullbar Bumper, Grille, Headlights & Rear Taillights + Spare Tire
+        part(soldierMeshes.beveledBox, 0f, 0.72f, 2.36f, 2.18f, 0.28f, 0.22f, 0f, 0.14f, 0.15f, 0.17f, MaterialIds.MAT_GUNMETAL)
+        part(cubeMesh, 0f, 0.94f, 2.30f, 1.85f, 0.28f, 0.10f, 0f, 0.12f, 0.12f, 0.14f, MaterialIds.MAT_GUNMETAL)
+        part(soldierMeshes.beveledBox, -0.76f, 0.95f, 2.32f, 0.34f, 0.20f, 0.08f, 0f, 1.0f, 0.96f, 0.78f, MaterialIds.MAT_VISOR_GLASS)
+        part(soldierMeshes.beveledBox, 0.76f, 0.95f, 2.32f, 0.34f, 0.20f, 0.08f, 0f, 1.0f, 0.96f, 0.78f, MaterialIds.MAT_VISOR_GLASS)
+        part(soldierMeshes.beveledBox, -0.76f, 0.95f, -2.30f, 0.34f, 0.18f, 0.08f, 0f, 0.88f, 0.14f, 0.12f, MaterialIds.MAT_VISOR_GLASS)
+        part(soldierMeshes.beveledBox, 0.76f, 0.95f, -2.30f, 0.34f, 0.18f, 0.08f, 0f, 0.88f, 0.14f, 0.12f, MaterialIds.MAT_VISOR_GLASS)
+        // Rear Tailgate Mounted Spare Wheel
+        part(limbMesh, 0f, 1.10f, -2.36f, 0.78f, 0.28f, 0.78f, 0f, 0.11f, 0.11f, 0.12f, MaterialIds.MAT_DEFAULT)
+        // 4 Off-Road Tires + Brushed Alloy Hubcap Rims
+        for ((wx, wz) in listOf(-1.14f to 1.40f, 1.14f to 1.40f, -1.14f to -1.40f, 1.14f to -1.40f)) {
+            part(limbMesh, wx, 0.46f, wz, 0.88f, 0.42f, 0.88f, 90f, 0.11f, 0.11f, 0.12f, MaterialIds.MAT_DEFAULT)
+            val rimX = wx + if (wx < 0f) -0.04f else 0.04f
+            part(limbMesh, rimX, 0.46f, wz, 0.48f, 0.40f, 0.48f, 90f, 0.62f, 0.65f, 0.70f, MaterialIds.MAT_GUNMETAL)
+        }
     }
 
     private fun drawPlane(x: Float, y: Float, z: Float, yaw: Float) {
@@ -620,7 +468,7 @@ class ZoneZeroRenderer(
             Matrix.rotateM(modelMat, 0, yd, 0f, 1f, 0f)
             Matrix.translateM(modelMat, 0, ox, oy, oz)
             Matrix.scaleM(modelMat, 0, sx, sy, sz)
-            drawLitMesh(cubeMesh, modelMat, r, g, b, 1f)
+            drawLitMesh(soldierMeshes.beveledBox, modelMat, r, g, b, 1f, materialId = MaterialIds.MAT_GUNMETAL)
         }
         box(0f, 0f, 0f, 4.4f, 3.8f, 24f, 0.34f, 0.37f, 0.33f) // C-130 Military Olive Transport
         box(0f, 0.8f, 1f, 28f, 0.7f, 4.8f, 0.38f, 0.40f, 0.36f)
@@ -658,14 +506,24 @@ class ZoneZeroRenderer(
         GLES30.glUniform3f(GLES30.glGetUniformLocation(program, "uCamFwd"), camFwdX, camFwdY, camFwdZ)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uFlashlightOn"), flashlightFlag)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uShadowsEnabled"), shadowFlag)
+        GLES30.glUniform3fv(GLES30.glGetUniformLocation(program, "uRimColor"), 1, tod.skyHorizon, 0)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uRimStrength"), 0.24f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uUseTex"), 0f)
     }
 
-    private fun drawLitMesh(mesh: GpuMesh, model: FloatArray, r: Float, g: Float, b: Float, useOverride: Float) {
+    private fun drawLitMesh(
+        mesh: GpuMesh,
+        model: FloatArray,
+        r: Float, g: Float, b: Float,
+        useOverride: Float,
+        materialId: Int = MaterialIds.MAT_DEFAULT
+    ) {
         Matrix.multiplyMM(mvpMat, 0, viewProjMat, 0, model, 0)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(litProgram, "uMVP"), 1, false, mvpMat, 0)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(litProgram, "uModel"), 1, false, model, 0)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uColorOverride"), r, g, b)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseOverride"), useOverride)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(litProgram, "uMaterialId"), materialId)
         GLES30.glBindVertexArray(mesh.vao)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, mesh.indexCount, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glBindVertexArray(0)
