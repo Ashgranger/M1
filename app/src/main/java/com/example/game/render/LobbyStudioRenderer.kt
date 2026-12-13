@@ -134,6 +134,10 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.48f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseTex"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWorldTexScale"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWetness"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFogDensity"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uOvercast"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uLightningFlash"), 0f)
 
         // 3. Grounded Tactical Tarmac Helipad Pedestal with Soft Contact Shadow
         drawPedestal(0f, -0.048f, 0f, 2.55f, 0.095f, 2.55f, 0.16f, 0.18f, 0.21f, MaterialIds.MAT_STUDIO_FLOOR)

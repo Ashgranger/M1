@@ -9,6 +9,7 @@ import com.example.game.engine.ScopeMode
 import com.example.game.engine.ScreenDamageNumber
 import com.example.game.entities.DropPhase
 import com.example.game.entities.LootKind
+import com.example.game.entities.ProjectileKind
 import com.example.game.entities.WorldLootItem
 import com.example.game.world.ColliderKind
 import com.example.game.world.InstancedProp
@@ -198,8 +199,7 @@ class ZoneZeroRenderer(
 
             val scopeMode = engine.hudSnapshot.scopeMode
             val targetFov = when (scopeMode) {
-                ScopeMode.SNIPER -> 19f
-                ScopeMode.RED_DOT -> 42f
+                ScopeMode.HOLO_1X, ScopeMode.SCOPE_2X, ScopeMode.SCOPE_4X, ScopeMode.SCOPE_8X -> scopeMode.fovDeg
                 ScopeMode.NONE -> when {
                     obs.dropPhase == DropPhase.IN_PLANE -> 68f
                     obs.vehicleId >= 0 -> 66f
@@ -208,14 +208,20 @@ class ZoneZeroRenderer(
                     else -> 60f
                 }
             }
-            smoothFov += (targetFov - smoothFov) * (dt * 11f).coerceAtMost(1f)
+            smoothFov += (targetFov - smoothFov) * (dt * 12f).coerceAtMost(1f)
             Matrix.perspectiveM(projMat, 0, smoothFov, viewportW.toFloat() / viewportH.toFloat(), 0.22f, quality.drawDistance + 260f)
 
             val yaw = obs.yaw
-            // Subtle realistic sniper breathing sway when zoomed into 8x scope
-            val scopeBreathPitch = if (scopeMode == ScopeMode.SNIPER) sin(elapsedSec * 1.55f) * 0.0022f else 0f
-            val scopeBreathYaw = if (scopeMode == ScopeMode.SNIPER) cos(elapsedSec * 0.92f) * 0.0014f else 0f
-            val effYaw = yaw + scopeBreathYaw
+            // Realistic optical breathing sway (4x subtle, 8x noticeable, steadied cleanly by Hold Breath!)
+            val swayScale = when (scopeMode) {
+                ScopeMode.SCOPE_8X -> if (engine.holdingBreathActive) 0.12f else 1.0f
+                ScopeMode.SCOPE_4X -> if (engine.holdingBreathActive) 0.10f else 0.45f
+                ScopeMode.SCOPE_2X -> 0.16f
+                else -> 0f
+            }
+            val scopeBreathPitch = sin(elapsedSec * 1.55f) * 0.0024f * swayScale
+            val scopeBreathYaw = cos(elapsedSec * 0.92f) * 0.0016f * swayScale
+            val effYaw = yaw + scopeBreathYaw + (if (obs.isHuman) engine.recoilYawOffset else 0f)
             val pitch = (obs.pitch + scopeBreathPitch + if (obs.isHuman) engine.recoilPitchOffset else 0f).coerceIn(-1.2f, 1.2f)
             val lookDx = sin(effYaw) * cos(pitch)
             val lookDy = sin(pitch)
@@ -461,11 +467,12 @@ class ZoneZeroRenderer(
             GLES30.glUniform1f(GLES30.glGetUniformLocation(instProgram, "uTime"), elapsedSec)
             val uWind = GLES30.glGetUniformLocation(instProgram, "uWindStrength")
 
+            val windBoost = 1.0f + engine.weatherWindStrength * 2.5f
             GLES30.glUniform1f(uWind, 0f)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_BARK)
             drawInstancedProps(treeTrunkMesh, treeTrunkInstVbo, engine.world.treeTrunks, quality.drawDistance * 0.85f, quality.treeDensity)
 
-            GLES30.glUniform1f(uWind, 0.055f)
+            GLES30.glUniform1f(uWind, 0.055f * windBoost)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_FOLIAGE)
             drawInstancedProps(treeCanopyMesh, treeCanopyInstVbo, engine.world.treeCanopies, quality.drawDistance * 0.94f, quality.treeDensity)
 
@@ -476,7 +483,7 @@ class ZoneZeroRenderer(
             // Wind-swaying 3D meadow grass blades (double-sided for natural silhouette from any angle)
             if (engine.world.grassTufts.isNotEmpty()) {
                 GLES30.glDisable(GLES30.GL_CULL_FACE)
-                GLES30.glUniform1f(uWind, 0.14f)
+                GLES30.glUniform1f(uWind, 0.14f * windBoost)
                 GLES30.glUniform1i(GLES30.glGetUniformLocation(instProgram, "uMaterialId"), MaterialIds.MAT_GRASS)
                 drawInstancedProps(
                     grassTuftMesh,
@@ -559,12 +566,13 @@ class ZoneZeroRenderer(
                 drawFxMesh(cubeMesh, modelMat, t.r, t.g, t.b, (t.life / t.maxLife).coerceIn(0f, 1f) * 0.88f, mode = 0)
             }
 
-            // 4e. Projectiles
+            // 4e. Visible Large Projectiles (Rockets, Grenades & Bolts — bullets render via curved ballistic tracers!)
             for (p in engine.pools.projectiles) {
-                if (!p.active) continue
+                if (!p.active || p.kind == ProjectileKind.BULLET) continue
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
-                Matrix.scaleM(modelMat, 0, 0.24f, 0.24f, 0.62f)
+                val sz = if (p.kind == ProjectileKind.ROCKET) 0.62f else 0.24f
+                Matrix.scaleM(modelMat, 0, 0.22f, 0.22f, sz)
                 drawFxMesh(limbMesh, modelMat, 0.95f, 0.58f, 0.14f, 1f, mode = 0)
             }
 
@@ -585,7 +593,12 @@ class ZoneZeroRenderer(
                 drawFxMesh(if (p.isSmoke) sphereMesh else cubeMesh, modelMat, p.r, p.g, p.b, alpha, mode = 0)
             }
 
-            // 4g. Visible Translucent Blue-Zone Storm Curtain
+            // 4g. Dynamic 3D Wind-Slanted Falling Rain Streaks around Camera
+            if (engine.weatherRainIntensity > 0.06f && obs.dropPhase != DropPhase.IN_PLANE) {
+                drawWeatherRainPass(engine.weatherRainIntensity, engine.weatherWindX, engine.weatherWindZ)
+            }
+
+            // 4h. Visible Translucent Blue-Zone Storm Curtain
             if (engine.stormRadius > 2f) {
                 Matrix.setIdentityM(modelMat, 0)
                 Matrix.translateM(modelMat, 0, engine.stormCenterX, -10f, engine.stormCenterZ)
@@ -607,6 +620,51 @@ class ZoneZeroRenderer(
         if (yawDeg != 0f) Matrix.rotateM(modelMat, 0, yawDeg, 0f, 1f, 0f)
         Matrix.scaleM(modelMat, 0, sx, 1f, sz)
         drawFxMesh(groundQuadMesh, modelMat, 0.02f, 0.03f, 0.04f, alpha, mode = 3)
+    }
+
+    /** Renders realistic 3D wind-slanted rain streaks continuously wrapping around the active camera volume. */
+    private fun drawWeatherRainPass(rainIntensity: Float, windX: Float, windZ: Float) {
+        val count = (45 + rainIntensity * 125f).toInt().coerceIn(24, 170)
+        val boxSpan = 26f
+        val boxH = 18f
+        val fallSpeed = 24f + rainIntensity * 10f
+        val slantX = (windX * 0.42f).coerceIn(-12f, 12f)
+        val slantZ = (windZ * 0.42f).coerceIn(-12f, 12f)
+        val tiltYawDeg = Math.toDegrees(kotlin.math.atan2(slantX.toDouble(), slantZ.toDouble())).toFloat()
+        val tiltHoriz = sqrt(slantX * slantX + slantZ * slantZ)
+        val tiltPitchDeg = Math.toDegrees(kotlin.math.atan2(tiltHoriz.toDouble(), fallSpeed.toDouble())).toFloat()
+        val flashBoost = engine.lightningFlashAlpha * 0.25f
+        val rCol = (0.72f + flashBoost).coerceAtMost(1f)
+        val gCol = (0.80f + flashBoost).coerceAtMost(1f)
+        val bCol = (0.90f + flashBoost).coerceAtMost(1f)
+        val baseAlpha = (0.14f + rainIntensity * 0.26f).coerceIn(0.10f, 0.42f)
+
+        for (i in 0 until count) {
+            val h1 = ((i * 73856093) and 0x7FFF) / 32768f
+            val h2 = ((i * 19349663) and 0x7FFF) / 32768f
+            val h3 = ((i * 83492791) and 0x7FFF) / 32768f
+
+            val rawX = h1 * boxSpan + elapsedSec * slantX
+            val rawY = h2 * boxH - elapsedSec * fallSpeed
+            val rawZ = h3 * boxSpan + elapsedSec * slantZ
+
+            val wx = camX + (((rawX - camX) % boxSpan + boxSpan) % boxSpan) - boxSpan * 0.5f
+            val wy = camY + (((rawY - camY) % boxH + boxH) % boxH) - boxH * 0.35f
+            val wz = camZ + (((rawZ - camZ) % boxSpan + boxSpan) % boxSpan) - boxSpan * 0.5f
+
+            val dx = wx - camX
+            val dz = wz - camZ
+            if (dx * dx + dz * dz < 1.3f) continue // Keep camera lens clear
+
+            Matrix.setIdentityM(modelMat, 0)
+            Matrix.translateM(modelMat, 0, wx, wy, wz)
+            if (tiltHoriz > 0.2f) {
+                Matrix.rotateM(modelMat, 0, tiltYawDeg, 0f, 1f, 0f)
+                Matrix.rotateM(modelMat, 0, tiltPitchDeg, 1f, 0f, 0f)
+            }
+            Matrix.scaleM(modelMat, 0, 0.016f, 0.85f + rainIntensity * 0.55f, 0.016f)
+            drawFxMesh(cubeMesh, modelMat, rCol, gCol, bCol, baseAlpha, mode = 0)
+        }
     }
 
     /** Renders recognizable grounded 3D military gear models instead of floating neon cubes. */
@@ -757,6 +815,9 @@ class ZoneZeroRenderer(
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(skyProgram, "uSunColor"), 1, tod.sunColor, 0)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(skyProgram, "uTime"), elapsedSec)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(skyProgram, "uIsNight"), if (tod.isNight) 1f else 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(skyProgram, "uOvercast"), engine.weatherOvercast)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(skyProgram, "uFogDensity"), engine.weatherFogDensity)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(skyProgram, "uLightningFlash"), engine.lightningFlashAlpha)
         GLES30.glBindVertexArray(cubeMesh.vao)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, cubeMesh.indexCount, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glBindVertexArray(0)
@@ -961,6 +1022,10 @@ class ZoneZeroRenderer(
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uLightViewProj"), 1, false, lightViewProjMat, 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uShadowMap"), 1)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uShadowMapActive"), shadowMapActive)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uWetness"), engine.weatherWetness)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uFogDensity"), engine.weatherFogDensity)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uOvercast"), engine.weatherOvercast)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uLightningFlash"), engine.lightningFlashAlpha)
     }
 
     private fun drawLitMesh(

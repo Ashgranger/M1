@@ -167,6 +167,9 @@ fun MatchHudOverlay(
         if (hud.flashBlindAlpha > 0.02f) {
             Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = hud.flashBlindAlpha * 0.92f)))
         }
+        if (hud.lightningFlashAlpha > 0.02f) {
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xFFDCEEFF).copy(alpha = hud.lightningFlashAlpha * 0.28f)))
+        }
 
         // --- FULL-HEIGHT LEFT FLOATING JOYSTICK PAD (Left 44% of screen) + RIGHT TOUCH LOOK PAD (Right 56%) ---
         if (hud.phase == MatchPhase.ACTIVE || hud.phase == MatchPhase.IN_PLANE) {
@@ -273,6 +276,17 @@ fun MatchHudOverlay(
                 if (hud.speedBoostActive) {
                     HudChip("VOLT BOOST", LegendaryAmber)
                 }
+                val weatherAccent = when {
+                    hud.rainIntensity > 0.25f -> NeonCyan
+                    hud.fogDensity > 0.28f -> Color(0xFF94A3B8)
+                    hud.windSpeedKmh >= 20 -> LegendaryAmber
+                    else -> TextSecondary
+                }
+                HudChip(
+                    text = "${hud.weatherLabel} · ${hud.windSpeedKmh} KM/H",
+                    accent = weatherAccent,
+                    modifier = Modifier.testTag("hud_weather_chip")
+                )
             }
 
             // TOP-CENTER: Compass + Storm Timer + Alive/Kills Counters
@@ -544,8 +558,16 @@ fun MatchHudOverlay(
             // FIRE supports hold + simultaneous thumb-drag aiming (pro mobile shooter standard!)
             placedBtn("fire", "FIRE", PlasmaMagenta, active = engine.input.fireHeld, holdMode = true, dragToLook = true, onHold = { engine.input.fireHeld = it })
             // ADS / Scope toggles smoothly with a single tap so 2-thumb players can scope + aim + shoot effortlessly
-            placedBtn("aim", if (hud.scopeMode != ScopeMode.NONE) "UNSCOPE" else "SCOPE", NeonCyan, active = hud.scopeMode != ScopeMode.NONE) {
+            val aimBtnLabel = if (hud.scopeMode != ScopeMode.NONE) {
+                hud.scopeMode.label
+            } else {
+                "${hud.selectedScopeTier.coerceAtMost(hud.maxScopeTier)}X"
+            }
+            placedBtn("aim", aimBtnLabel, NeonCyan, active = hud.scopeMode != ScopeMode.NONE) {
                 engine.input.aimHeld = !engine.input.aimHeld
+                if (!engine.input.aimHeld) {
+                    engine.input.holdBreathHeld = false
+                }
             }
             placedBtn("jump", "JUMP", NeonCyan) { engine.input.jumpPressed.set(true) }
             placedBtn("crouch", if (hud.isCrouching) "STAND" else "CROUCH", TextSecondary, active = hud.isCrouching) { engine.input.crouchPressed.set(true) }
@@ -561,6 +583,142 @@ fun MatchHudOverlay(
             if (hud.canEnterVehicle || hud.inVehicle) {
                 placedBtn("vehicle", if (hud.inVehicle) "EXIT" else "DRIVE", LegendaryAmber, active = hud.inVehicle) {
                     engine.input.vehicleOrMeleePressed.set(true)
+                }
+            }
+
+            // --- TACTICAL OPTICS CONTROLS (Magnification 1X/2X/4X/8X + Rangefinder Telemetry + Hold Breath) ---
+            if (hud.scopeMode != ScopeMode.NONE) {
+                val availableTiers = listOf(8, 4, 2, 1).filter { it <= hud.maxScopeTier }
+                if (availableTiers.size > 1) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(end = 10.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        availableTiers.forEach { tier ->
+                            val isSelected = hud.scopeMode.zoomTier == tier
+                            Surface(
+                                color = if (isSelected) NeonCyan.copy(alpha = 0.88f) else VoidObsidian.copy(alpha = 0.76f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) Color.White else NeonCyan.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("scope_tier_${tier}x")
+                                    .clickable { engine.setPreferredScopeTier(tier) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${tier}X",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) VoidObsidian else TextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Hold-Breath Stabilizer Button (for 4X ACOG & 8X Ballistic Scopes)
+                if (hud.scopeMode == ScopeMode.SCOPE_4X || hud.scopeMode == ScopeMode.SCOPE_8X) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(start = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Surface(
+                            color = if (hud.holdingBreath) BioEmerald.copy(alpha = 0.78f) else VoidObsidian.copy(alpha = 0.74f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (hud.holdingBreath) 2.dp else 1.2.dp,
+                                color = if (hud.holdingBreath) Color.White else BioEmerald.copy(alpha = 0.85f)
+                            ),
+                            modifier = Modifier
+                                .size(width = 76.dp, height = 52.dp)
+                                .testTag("scope_hold_breath_btn")
+                                .pointerInput(engine) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        engine.input.holdBreathHeld = true
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!ch.pressed) break
+                                        }
+                                        engine.input.holdBreathHeld = false
+                                    }
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(4.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = if (hud.holdingBreath) "STEADY" else "BREATH",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hud.holdingBreath) VoidObsidian else BioEmerald
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                LinearProgressIndicator(
+                                    progress = { hud.breathStamina.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(0.86f).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                    color = if (hud.holdingBreath) VoidObsidian else BioEmerald,
+                                    trackColor = SlateBorder
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live Optical Laser Rangefinder + Crosswind Telemetry Strip
+                Surface(
+                    color = VoidObsidian.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset(y = 104.dp)
+                        .testTag("scope_telemetry_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = hud.scopeMode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonCyan
+                        )
+                        Text(
+                            text = if (hud.scopeRangeMeters > 0) "${hud.scopeRangeMeters}m" else "---m",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "WIND ${hud.windSpeedKmh} km/h",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hud.windSpeedKmh >= 18) LegendaryAmber else TextSecondary
+                        )
+                        if (hud.holdingBreath) {
+                            Text(
+                                text = "STEADY",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = BioEmerald
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -722,17 +880,17 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
         }
 
         when (hud.scopeMode) {
-            ScopeMode.SNIPER -> {
-                val r = size.minDimension * 0.43f
+            ScopeMode.SCOPE_8X -> {
+                val r = size.minDimension * 0.44f
                 val center = Offset(cx, cy)
 
-                // Subtle cool optical anti-reflective lens tint & inner vignette
+                // Anti-reflective sapphire lens coating & edge vignette
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to Color(0x0C38BDF8),
-                        0.72f to Color(0x160B1726),
-                        0.93f to Color(0x7A04070C),
-                        1.0f to Color(0xF5020408),
+                        0.0f to Color(0x0B38BDF8),
+                        0.72f to Color(0x180A1624),
+                        0.92f to Color(0x8204070C),
+                        1.0f to Color(0xF6020408),
                         center = center,
                         radius = r
                     ),
@@ -740,9 +898,9 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
                     center = center
                 )
 
-                // Matte black scope tube exterior mask
+                // Matte-black sniper optic exterior mask
                 drawCircle(
-                    color = Color(0xF6030508),
+                    color = Color(0xF8020407),
                     radius = size.maxDimension,
                     center = center,
                     style = Stroke(width = (size.maxDimension - r) * 2f)
@@ -750,39 +908,38 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
 
                 // Machined gunmetal ocular ring + inner optical rim sheen
                 drawCircle(Color(0xFF1F2937), radius = r + 5f, center = center, style = Stroke(10f))
-                drawCircle(Color(0xFF0B0F15), radius = r, center = center, style = Stroke(3.5f))
-                drawCircle(NeonCyan.copy(alpha = 0.28f), radius = r - 3f, center = center, style = Stroke(1.5f))
+                drawCircle(Color(0xFF0A0E14), radius = r, center = center, style = Stroke(3.5f))
+                drawCircle(NeonCyan.copy(alpha = 0.30f), radius = r - 3f, center = center, style = Stroke(1.5f))
 
-                // Heavy outer duplex stadia posts (thick outer -> fine etched inner hairlines)
-                val duplexStart = r * 0.44f
-                val postColor = Color(0xEE080C12)
-                drawLine(postColor, Offset(cx - r, cy), Offset(cx - duplexStart, cy), 4.6f)
-                drawLine(postColor, Offset(cx + duplexStart, cy), Offset(cx + r, cy), 4.6f)
-                drawLine(postColor, Offset(cx, cy + duplexStart), Offset(cx, cy + r), 4.6f)
-                drawLine(postColor, Offset(cx, cy - r), Offset(cx, cy - duplexStart * 1.15f), 3.2f)
+                // Heavy outer duplex stadia posts
+                val duplexStart = r * 0.46f
+                val postColor = Color(0xF0070B11)
+                drawLine(postColor, Offset(cx - r, cy), Offset(cx - duplexStart, cy), 4.8f)
+                drawLine(postColor, Offset(cx + duplexStart, cy), Offset(cx + r, cy), 4.8f)
+                drawLine(postColor, Offset(cx, cy + duplexStart), Offset(cx, cy + r), 4.8f)
+                drawLine(postColor, Offset(cx, cy - r), Offset(cx, cy - duplexStart * 1.12f), 3.4f)
 
                 // Fine etched mil-dot hairlines
-                val wireColor = Color(0xD80A1018)
-                drawLine(wireColor, Offset(cx - duplexStart, cy), Offset(cx + duplexStart, cy), 1.4f)
-                drawLine(wireColor, Offset(cx, cy - duplexStart * 1.15f), Offset(cx, cy + duplexStart), 1.4f)
+                val wireColor = Color(0xDF0A111B)
+                drawLine(wireColor, Offset(cx - duplexStart, cy), Offset(cx + duplexStart, cy), 1.35f)
+                drawLine(wireColor, Offset(cx, cy - duplexStart * 1.12f), Offset(cx, cy + duplexStart), 1.35f)
 
-                // Ballistic Windage & Elevation Mil-Dot Hash Ticks (100m - 600m drop compensation)
-                val step = r * 0.088f
-                for (i in 1..4) {
+                // Calibrated Mil-Dot Windage & Ballistic Drop Compensation (100m - 600m)
+                val step = r * 0.082f
+                for (i in 1..5) {
                     val d = step * i
-                    // Horizontal windage dots & ticks
-                    val hTick = if (i % 2 == 0) 6.5f else 4.0f
-                    drawLine(wireColor, Offset(cx - d, cy - hTick), Offset(cx - d, cy + hTick), 1.5f)
-                    drawLine(wireColor, Offset(cx + d, cy - hTick), Offset(cx + d, cy + hTick), 1.5f)
-                    drawCircle(wireColor, radius = 2.0f, center = Offset(cx - d, cy))
-                    drawCircle(wireColor, radius = 2.0f, center = Offset(cx + d, cy))
+                    val hTick = if (i % 2 == 0) 6.5f else 3.8f
+                    drawLine(wireColor, Offset(cx - d, cy - hTick), Offset(cx - d, cy + hTick), 1.4f)
+                    drawLine(wireColor, Offset(cx + d, cy - hTick), Offset(cx + d, cy + hTick), 1.4f)
+                    drawCircle(wireColor, radius = 1.9f, center = Offset(cx - d, cy))
+                    drawCircle(wireColor, radius = 1.9f, center = Offset(cx + d, cy))
 
-                    // Vertical BDC elevation drop bars (wider progressively for range leads)
-                    val dropW = 5.0f + i * 2.4f
-                    drawLine(wireColor, Offset(cx - dropW, cy + d), Offset(cx + dropW, cy + d), 1.7f)
-                    drawCircle(wireColor, radius = 1.9f, center = Offset(cx, cy + d))
+                    // Progressive BDC horizontal drop holdover bars
+                    val dropW = 4.8f + i * 2.3f
+                    drawLine(wireColor, Offset(cx - dropW, cy + d), Offset(cx + dropW, cy + d), 1.65f)
+                    drawCircle(wireColor, radius = 1.8f, center = Offset(cx, cy + d))
                     if (i <= 2) {
-                        drawLine(wireColor, Offset(cx - 4.0f, cy - d), Offset(cx + 4.0f, cy - d), 1.4f)
+                        drawLine(wireColor, Offset(cx - 3.8f, cy - d), Offset(cx + 3.8f, cy - d), 1.3f)
                     }
                 }
 
@@ -790,18 +947,122 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
                 val rfBaseX = cx - r * 0.56f
                 val rfBaseY = cy + r * 0.42f
                 val rfW = r * 0.28f
-                drawLine(Color(0x9938BDF8), Offset(rfBaseX, rfBaseY), Offset(rfBaseX + rfW, rfBaseY), 1.4f)
+                drawLine(Color(0xAA38BDF8), Offset(rfBaseX, rfBaseY), Offset(rfBaseX + rfW, rfBaseY), 1.4f)
                 val stadiaPath = Path().apply {
                     moveTo(rfBaseX, rfBaseY - r * 0.16f)
                     quadraticTo(rfBaseX + rfW * 0.45f, rfBaseY - r * 0.05f, rfBaseX + rfW, rfBaseY - r * 0.03f)
                 }
-                drawPath(stadiaPath, Color(0x9938BDF8), style = Stroke(1.4f))
+                drawPath(stadiaPath, Color(0xAA38BDF8), style = Stroke(1.4f))
 
-                // Illuminated Ballistic Center Chevron / Crimson Micro-Dot
-                drawCircle(CrimsonDanger.copy(alpha = 0.35f), radius = 6.5f, center = center)
-                drawCircle(CrimsonDanger, radius = 2.4f, center = center)
+                // Illuminated Ballistic Center Micro-Dot (Turns emerald-ringed when breath is steady)
+                val dotHalo = if (hud.holdingBreath) BioEmerald.copy(alpha = 0.42f) else CrimsonDanger.copy(alpha = 0.35f)
+                drawCircle(dotHalo, radius = 6.8f, center = center)
+                drawCircle(CrimsonDanger, radius = 2.3f, center = center)
             }
-            ScopeMode.RED_DOT -> {
+            ScopeMode.SCOPE_4X -> {
+                val r = size.minDimension * 0.37f
+                val center = Offset(cx, cy)
+
+                // ACOG 4x optical lens tint + dark peripheral vignette
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color(0x0A22D3EE),
+                        0.76f to Color(0x160C1826),
+                        0.94f to Color(0x7005080D),
+                        1.0f to Color(0xE8030509),
+                        center = center,
+                        radius = r
+                    ),
+                    radius = r,
+                    center = center
+                )
+                drawCircle(
+                    color = Color(0xDA04060A),
+                    radius = size.maxDimension,
+                    center = center,
+                    style = Stroke(width = (size.maxDimension - r) * 2f)
+                )
+
+                // Machined 4x ACOG bezel rings
+                drawCircle(Color(0xFF1E293B), radius = r + 5f, center = center, style = Stroke(11f))
+                drawCircle(Color(0xFF0F172A), radius = r, center = center, style = Stroke(3.2f))
+                drawCircle(LegendaryAmber.copy(alpha = 0.25f), radius = r - 2.5f, center = center, style = Stroke(1.3f))
+
+                // Tactical ACOG Horizontal Posts & Vertical BDC Drop Ladder
+                val postCol = Color(0xE00A1018)
+                val innerGap = r * 0.16f
+                drawLine(postCol, Offset(cx - r * 0.86f, cy), Offset(cx - innerGap, cy), 3.0f)
+                drawLine(postCol, Offset(cx + innerGap, cy), Offset(cx + r * 0.86f, cy), 3.0f)
+                drawLine(postCol, Offset(cx, cy + r * 0.08f), Offset(cx, cy + r * 0.80f), 1.9f)
+
+                // Calibrated 200m / 300m / 400m / 500m BDC shoulder-width drop bars
+                val bdcStep = r * 0.115f
+                for (i in 1..4) {
+                    val yDrop = cy + bdcStep * i
+                    val halfW = (18f - i * 2.8f).coerceAtLeast(5f)
+                    drawLine(postCol, Offset(cx - halfW, yDrop), Offset(cx + halfW, yDrop), 2.1f)
+                }
+                // Horizontal windage ticks
+                for (i in 1..2) {
+                    val xOff = innerGap + i * r * 0.14f
+                    drawLine(postCol, Offset(cx - xOff, cy - 5f), Offset(cx - xOff, cy + 5f), 1.8f)
+                    drawLine(postCol, Offset(cx + xOff, cy - 5f), Offset(cx + xOff, cy + 5f), 1.8f)
+                }
+
+                // Illuminated ACOG Fiber-Optic Tactical Chevron
+                val chevCol = if (hud.holdingBreath) BioEmerald else CrimsonDanger
+                val chevW = 10.5f
+                val chevH = 10.0f
+                val chevPath = Path().apply {
+                    moveTo(cx - chevW, cy + chevH)
+                    lineTo(cx, cy)
+                    lineTo(cx + chevW, cy + chevH)
+                }
+                drawPath(chevPath, chevCol.copy(alpha = 0.32f), style = Stroke(width = 6.2f))
+                drawPath(chevPath, chevCol, style = Stroke(width = 2.4f))
+                drawCircle(Color(0xFFFFE4E6), radius = 1.8f, center = center)
+            }
+            ScopeMode.SCOPE_2X -> {
+                val r = size.minDimension * 0.255f
+                val center = Offset(cx, cy)
+
+                // Compact 2x Tactical Optical Magnifier Lens (preserves wide peripheral awareness)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color(0x0B10B981),
+                        0.82f to Color(0x160B1D26),
+                        1.0f to Color(0x64060A10),
+                        center = center,
+                        radius = r
+                    ),
+                    radius = r,
+                    center = center
+                )
+                drawCircle(Color(0xDD111827), radius = r + 5f, center = center, style = Stroke(11f))
+                drawCircle(Color(0xAA334155), radius = r + 10f, center = center, style = Stroke(2.2f))
+                drawCircle(BioEmerald.copy(alpha = 0.30f), radius = r - 1.5f, center = center, style = Stroke(1.4f))
+
+                // Outer cardinal framing posts
+                val postCol = Color(0xCC0D141F)
+                drawLine(postCol, Offset(cx - r * 0.92f, cy), Offset(cx - r * 0.36f, cy), 3.0f)
+                drawLine(postCol, Offset(cx + r * 0.36f, cy), Offset(cx + r * 0.92f, cy), 3.0f)
+                drawLine(postCol, Offset(cx, cy + r * 0.34f), Offset(cx, cy + r * 0.92f), 2.6f)
+
+                // Illuminated 2x Emerald/Cyan Ring + BDC Drop Dots + Center Dot
+                val retCol = BioEmerald
+                val ringR = 24f
+                drawCircle(retCol.copy(alpha = 0.24f), radius = ringR, center = center, style = Stroke(4.2f))
+                drawCircle(retCol.copy(alpha = 0.90f), radius = ringR, center = center, style = Stroke(1.8f))
+                drawLine(retCol, Offset(cx - ringR - 8f, cy), Offset(cx - ringR + 4f, cy), 2.0f)
+                drawLine(retCol, Offset(cx + ringR - 4f, cy), Offset(cx + ringR + 8f, cy), 2.0f)
+                drawLine(retCol, Offset(cx, cy - ringR - 8f), Offset(cx, cy - ringR + 4f), 2.0f)
+                // 200m & 300m drop ticks inside 2x optic
+                drawCircle(retCol.copy(alpha = 0.92f), radius = 2.0f, center = Offset(cx, cy + ringR * 0.55f))
+                drawCircle(retCol.copy(alpha = 0.85f), radius = 1.8f, center = Offset(cx, cy + ringR * 1.15f))
+                drawCircle(retCol.copy(alpha = 0.35f), radius = 6.0f, center = center)
+                drawCircle(Color(0xFFD1FAE5), radius = 2.4f, center = center)
+            }
+            ScopeMode.HOLO_1X -> {
                 val center = Offset(cx, cy)
                 val housingR = size.minDimension * 0.175f
 
@@ -835,11 +1096,11 @@ private fun ScopeAndCrosshairCanvas(hud: MatchHudState) {
                 drawCircle(Color(0xFFFFE4E6), radius = 2.6f, center = center)
             }
             ScopeMode.NONE -> {
-                val gap = 8f
+                val gap = 8f + hud.recoilBloomNorm.coerceIn(0f, 1.5f) * 16f
                 val arm = 12f
                 val shadow = Color(0xAA000000)
                 val bright = Color(0xF2F8FAFC)
-                // Dark crisp outline pass so crosshair stays readable over bright snow/sand/sky
+                // Dark crisp outline pass so crosshair stays readable over bright snow/sand/sky/fog
                 drawLine(shadow, Offset(cx - gap - arm - 1f, cy), Offset(cx - gap + 1f, cy), 4.2f)
                 drawLine(shadow, Offset(cx + gap - 1f, cy), Offset(cx + gap + arm + 1f, cy), 4.2f)
                 drawLine(shadow, Offset(cx, cy - gap - arm - 1f), Offset(cx, cy - gap + 1f), 4.2f)

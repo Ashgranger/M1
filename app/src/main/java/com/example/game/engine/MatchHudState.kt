@@ -23,10 +23,17 @@ enum class MatchPhase {
     ENDED
 }
 
-enum class ScopeMode {
-    NONE,
-    RED_DOT,
-    SNIPER
+enum class ScopeMode(
+    val label: String,
+    val zoomTier: Int,
+    val fovDeg: Float,
+    val sensScale: Float
+) {
+    NONE("HIP", 0, 60f, 1.0f),
+    HOLO_1X("1X", 1, 46f, 0.72f),
+    SCOPE_2X("2X", 2, 31f, 0.52f),
+    SCOPE_4X("4X", 4, 18.5f, 0.34f),
+    SCOPE_8X("8X", 8, 9.8f, 0.19f)
 }
 
 data class KillFeedEntry(
@@ -113,6 +120,18 @@ data class MatchHudState(
     val interactPrompt: String? = null,
     val canEnterVehicle: Boolean = false,
     val scopeMode: ScopeMode = ScopeMode.NONE,
+    val selectedScopeTier: Int = 2,
+    val maxScopeTier: Int = 8,
+    val scopeRangeMeters: Int = 0,
+    val holdingBreath: Boolean = false,
+    val breathStamina: Float = 1f,
+    val recoilBloomNorm: Float = 0f,
+    val weatherLabel: String = "CLEAR",
+    val rainIntensity: Float = 0f,
+    val fogDensity: Float = 0f,
+    val windSpeedKmh: Int = 6,
+    val windAngleRad: Float = 0f,
+    val lightningFlashAlpha: Float = 0f,
     val playersAlive: Int = 30,
     val kills: Int = 0,
     val stormStage: Int = 1,

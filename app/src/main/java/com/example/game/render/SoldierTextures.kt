@@ -189,6 +189,14 @@ class SoldierTextures {
             c.drawLine(w * 0.454f, h * 0.665f, w * 0.546f, h * 0.665f, p)
             p.style = Paint.Style.FILL
 
+            // Subtle Cheekbone & Forehead Sculptural Shading + Natural Pore Grain
+            p.shader = LinearGradient(0f, h * 0.42f, 0f, h * 0.50f, Color.argb(38, 255, 232, 210), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawRect(w * 0.34f, h * 0.42f, w * 0.66f, h * 0.50f, p)
+            p.shader = null
+            p.color = Color.argb(40, 86, 54, 40)
+            c.drawOval(RectF(w * 0.35f, h * 0.56f, w * 0.42f, h * 0.64f), p)
+            c.drawOval(RectF(w * 0.58f, h * 0.56f, w * 0.65f, h * 0.64f), p)
+
             // Jawline & Under-Chin Neck Shadow
             p.shader = LinearGradient(0f, h * 0.80f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(115, 62, 40, 28), Shader.TileMode.CLAMP)
             c.drawRect(0f, h * 0.80f, w.toFloat(), h.toFloat(), p)
@@ -311,10 +319,23 @@ class SoldierTextures {
                 }
             }
 
-            // Upper chest Velcro tactical patch panel
+            // Upper chest Velcro tactical patch panel + corner gunmetal snap rivets
             p.style = Paint.Style.FILL
             p.color = Color.argb(85, 20, 22, 24)
             c.drawRoundRect(RectF(w * 0.28f, 24f, w * 0.72f, 64f), 6f, 6f, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.4f
+            p.color = Color.argb(110, 180, 184, 190)
+            c.drawRoundRect(RectF(w * 0.28f, 24f, w * 0.72f, 64f), 6f, 6f, p)
+            p.style = Paint.Style.FILL
+            for (rx in floatArrayOf(38f, w - 38f)) {
+                for (ry in floatArrayOf(42f, h - 42f)) {
+                    p.color = Color.rgb(66, 70, 76)
+                    c.drawCircle(rx, ry, 7f, p)
+                    p.color = Color.rgb(165, 170, 178)
+                    c.drawCircle(rx - 1.5f, ry - 1.5f, 3f, p)
+                }
+            }
 
             return bmp
         }

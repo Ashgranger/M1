@@ -124,6 +124,10 @@ object GlShaders {
         uniform float uWorldTexScale;
         uniform sampler2D uShadowMap;
         uniform float uShadowMapActive;
+        uniform float uWetness;
+        uniform float uFogDensity;
+        uniform float uOvercast;
+        uniform float uLightningFlash;
 
         out vec4 fragColor;
 
@@ -449,6 +453,26 @@ object GlShaders {
                 n = perturbNormal(n, vWorldPos, bumpH, bumpStrength);
             }
 
+            // Dynamic Rain Wetness & Reflective Ground Puddles (asphalt, terrain, concrete, stone, gear sheen)
+            if (uWetness > 0.01) {
+                float porous = (uMaterialId == 4 || uMaterialId == 6 || uMaterialId == 11) ? 0.20 : 1.0;
+                albedo *= mix(1.0, 0.72, uWetness * 0.65 * porous);
+                specPower = mix(specPower, max(specPower, 82.0), uWetness * 0.72);
+                specStrength = mix(specStrength, max(specStrength, 0.42), uWetness * 0.68);
+                envReflect = max(envReflect, uWetness * 0.24);
+                if (n.y > 0.76 && (uMaterialId == 9 || uMaterialId == 12 || uMaterialId == 8 || uMaterialId == 16)) {
+                    float puddleNoise = fbm2(vWorldPos.xz * 0.22);
+                    float puddleMask = smoothstep(0.56 - uWetness * 0.14, 0.74 - uWetness * 0.10, puddleNoise) * uWetness;
+                    if (puddleMask > 0.02) {
+                        n = normalize(mix(n, vec3(0.0, 1.0, 0.0), puddleMask * 0.85));
+                        albedo *= mix(1.0, 0.58, puddleMask);
+                        specPower = mix(specPower, 150.0, puddleMask);
+                        specStrength = mix(specStrength, 1.15, puddleMask);
+                        envReflect = max(envReflect, puddleMask * 0.68);
+                    }
+                }
+            }
+
             vec3 halfVec = normalize(sun + viewDir);
 
             // Physical Hemisphere Ambient
@@ -461,9 +485,12 @@ object GlShaders {
             }
 
             float hemi = n.y * 0.5 + 0.5;
-            vec3 skyAmb = mix(vec3(0.58, 0.72, 0.90), uFogColor * 1.12, 0.45);
-            vec3 gndAmb = vec3(0.32, 0.28, 0.22);
+            vec3 stormTint = vec3(0.42, 0.48, 0.56);
+            vec3 effFogCol = mix(uFogColor, mix(uFogColor * 0.72, stormTint, 0.55), clamp(uOvercast * 0.82 + uFogDensity * 0.35, 0.0, 1.0));
+            vec3 skyAmb = mix(vec3(0.58, 0.72, 0.90), effFogCol * 1.12, 0.45 + uOvercast * 0.35);
+            vec3 gndAmb = vec3(0.32, 0.28, 0.22) * (1.0 - uOvercast * 0.25);
             vec3 ambientLight = mix(gndAmb, skyAmb, hemi) * uAmbient * microAo * structBaseAo;
+            vec3 effSunColor = uSunColor * (1.0 - uOvercast * 0.56);
 
             // Key Sun Light + Real-Time 9-Tap PCF Cast Shadow!
             float ndotlRaw = dot(n, sun);
@@ -476,7 +503,7 @@ object GlShaders {
             vec3 sss = vec3(0.0);
             if (sssStrength > 0.001) {
                 float backLight = pow(max(dot(viewDir, -sun), 0.0), 3.0) * 0.65 + 0.25 * max(0.0, 1.0 - abs(ndotlRaw));
-                sss = albedo * uSunColor * backLight * sssStrength * castShadow;
+                sss = albedo * effSunColor * backLight * sssStrength * castShadow;
             }
 
             // Blinn-Phong + Fresnel Specular (attenuated in cast shadow)
@@ -484,21 +511,25 @@ object GlShaders {
             float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 3.2);
             float spec = pow(ndoth, specPower) * specStrength * step(0.0, ndotlRaw + 0.15) * castShadow;
 
-            // Subtle Sky Environment Reflection
+            // Subtle Sky Environment Reflection (enhanced on puddles, optics, wet steel & car clear-coat)
             vec3 envCol = vec3(0.0);
             if (envReflect > 0.001) {
                 vec3 reflDir = reflect(-viewDir, n);
-                vec3 skyReflSample = mix(uFogColor * 0.75, vec3(0.34, 0.58, 0.88), clamp(reflDir.y * 0.6 + 0.4, 0.0, 1.0));
+                vec3 clearRefl = mix(effFogCol * 0.78, vec3(0.34, 0.58, 0.88), clamp(reflDir.y * 0.6 + 0.4, 0.0, 1.0));
+                vec3 skyReflSample = mix(clearRefl, effFogCol * 1.15, uOvercast * 0.75);
+                skyReflSample += vec3(0.75, 0.88, 1.0) * uLightningFlash * 0.75;
                 envCol = skyReflSample * (0.25 + 0.75 * fresnel) * envReflect;
             }
 
-            vec3 rim = uRimColor * fresnel * uRimStrength;
+            vec3 rim = uRimColor * fresnel * uRimStrength * (1.0 - uOvercast * 0.35);
+            vec3 lightningAdd = albedo * vec3(0.68, 0.80, 1.0) * uLightningFlash * (0.45 + 0.55 * hemi);
 
-            vec3 lit = albedo * (ambientLight + ndotl * shadowSoft * castShadow * uSunColor * 1.24 + fillDot * vec3(0.18, 0.22, 0.28) * structBaseAo)
-                     + uSunColor * spec
+            vec3 lit = albedo * (ambientLight + ndotl * shadowSoft * castShadow * effSunColor * 1.24 + fillDot * vec3(0.18, 0.22, 0.28) * structBaseAo)
+                     + effSunColor * spec
                      + sss
                      + envCol
                      + rim
+                     + lightningAdd
                      + albedo * emissiveBoost;
 
             // Tactical night flashlight spotlight cone
@@ -513,14 +544,20 @@ object GlShaders {
                 }
             }
 
-            // Atmospheric Aerial Perspective + Low-Lying Valley Mist + Sun In-Scattering
+            // Atmospheric Aerial Perspective + Dynamic Dense Weather Fog + Low-Lying Valley Mist
             if (uFogMaxDist > 1.0) {
-                float fogLin = clamp((camDist - uFogMaxDist * 0.22) / (uFogMaxDist * 0.78), 0.0, 1.0);
+                float weatherRangeScale = mix(1.0, 0.24, clamp(uFogDensity, 0.0, 1.0));
+                float effFogMax = max(uFogMaxDist * weatherRangeScale, 58.0);
+                float fogStart = effFogMax * mix(0.22, 0.04, uFogDensity);
+                float fogLin = clamp((camDist - fogStart) / max(effFogMax - fogStart, 12.0), 0.0, 1.0);
                 float distFog = fogLin * fogLin * (3.0 - 2.0 * fogLin);
-                float valleyMist = exp(-max(vWorldPos.y - 1.0, 0.0) * 0.055) * clamp((camDist - 42.0) / (uFogMaxDist * 0.85), 0.0, 1.0) * 0.32;
-                float fogFactor = clamp(distFog + valleyMist * (1.0 - distFog), 0.0, 1.0);
-                float sunScatter = pow(max(dot(normalize(vWorldPos - uCamPos), sun), 0.0), 5.0);
-                vec3 aerialFog = mix(uFogColor, uSunColor * 0.94 + uFogColor * 0.14, sunScatter * 0.36);
+                float valleyMist = exp(-max(vWorldPos.y - 1.0, 0.0) * 0.055)
+                                 * clamp((camDist - mix(42.0, 12.0, uFogDensity)) / (effFogMax * 0.82), 0.0, 1.0)
+                                 * mix(0.32, 0.72, uFogDensity);
+                float fogFactor = clamp(distFog + valleyMist * (1.0 - distFog), 0.0, 0.98);
+                float sunScatter = pow(max(dot(normalize(vWorldPos - uCamPos), sun), 0.0), 5.0) * (1.0 - uOvercast * 0.85);
+                vec3 aerialFog = mix(effFogCol, effSunColor * 0.94 + effFogCol * 0.14, sunScatter * 0.36);
+                aerialFog += vec3(0.55, 0.68, 0.85) * uLightningFlash * 0.45;
                 lit = mix(lit, aerialFog, fogFactor);
             }
 
@@ -596,6 +633,9 @@ object GlShaders {
         uniform vec3 uSunColor;
         uniform float uTime;
         uniform float uIsNight;
+        uniform float uOvercast;
+        uniform float uFogDensity;
+        uniform float uLightningFlash;
         out vec4 fragColor;
 
         float hash21(vec2 p) {
@@ -641,42 +681,55 @@ object GlShaders {
             vec3 sun = normalize(uSunDir);
             float h = clamp(d.y, 0.0, 1.0);
 
-            vec3 sky = mix(uSkyHorizon, uSkyTop, pow(h, 0.52));
-            float horizGlow = exp(-abs(d.y) * 9.5);
-            sky = mix(sky, uSkyHorizon * 1.12, horizGlow * 0.42);
+            vec3 stormTop = vec3(0.16, 0.21, 0.28) * mix(1.0, 0.36, uIsNight);
+            vec3 stormHoriz = vec3(0.40, 0.46, 0.54) * mix(1.0, 0.34, uIsNight);
+            vec3 skyTopEff = mix(uSkyTop, stormTop, uOvercast * 0.82);
+            vec3 skyHorizEff = mix(uSkyHorizon, stormHoriz, clamp(uOvercast * 0.72 + uFogDensity * 0.35, 0.0, 1.0));
 
+            vec3 sky = mix(skyHorizEff, skyTopEff, pow(h, 0.52));
+            float horizGlow = exp(-abs(d.y) * 9.5);
+            sky = mix(sky, skyHorizEff * 1.10, horizGlow * (0.42 + uFogDensity * 0.38));
+
+            float sunVis = (1.0 - uOvercast * 0.88) * (1.0 - uFogDensity * 0.65);
             float sunDot = max(dot(d, sun), 0.0);
-            sky += uSunColor * pow(sunDot, 5.0) * 0.22;
-            sky += uSunColor * pow(sunDot, 42.0) * 0.55;
+            sky += uSunColor * pow(sunDot, 5.0) * 0.22 * sunVis;
+            sky += uSunColor * pow(sunDot, 42.0) * 0.55 * sunVis;
             float sunDisc = smoothstep(0.9986, 0.9995, sunDot);
-            sky += uSunColor * sunDisc * 3.2;
+            sky += uSunColor * sunDisc * 3.2 * sunVis;
 
             if (d.y > 0.025) {
-                vec2 cloudUv = d.xz / (d.y + 0.18) * 1.45 + vec2(uTime * 0.0085, uTime * 0.0042);
+                float speed = mix(1.0, 2.4, uOvercast);
+                vec2 cloudUv = d.xz / (d.y + 0.18) * 1.45 + vec2(uTime * 0.0085 * speed, uTime * 0.0042 * speed);
                 float c1 = cloudFbm(cloudUv);
-                float c2 = cloudFbm(cloudUv * 2.15 + vec2(-uTime * 0.004, 11.3));
-                float density = smoothstep(0.46, 0.78, c1 * 0.76 + c2 * 0.24);
+                float c2 = cloudFbm(cloudUv * 2.15 + vec2(-uTime * 0.004 * speed, 11.3));
+                float lo = mix(0.46, 0.16, uOvercast);
+                float hi = mix(0.78, 0.58, uOvercast);
+                float density = smoothstep(lo, hi, c1 * 0.76 + c2 * 0.24);
                 float horizonFade = smoothstep(0.025, 0.24, d.y);
-                density *= horizonFade * 0.88;
+                density *= horizonFade * mix(0.88, 0.97, uOvercast);
 
                 vec2 sunOffset = normalize(sun.xz + vec2(0.0001)) * 0.14;
                 float cLit = cloudFbm(cloudUv + sunOffset);
                 float lightDiff = clamp((c1 - cLit) * 2.4 + 0.55, 0.0, 1.0);
-                float silverLining = pow(sunDot, 8.0) * 0.48;
+                float silverLining = pow(sunDot, 8.0) * 0.48 * sunVis;
 
                 vec3 cloudBright = mix(vec3(0.96, 0.97, 1.0), uSunColor * 1.15, 0.45) * mix(1.0, 0.28, uIsNight);
-                vec3 cloudShadow = mix(uSkyTop * 0.72 + vec3(0.18, 0.21, 0.26), uSkyHorizon * 0.65, 0.45) * mix(1.0, 0.35, uIsNight);
+                vec3 stormBright = vec3(0.52, 0.57, 0.64) * mix(1.0, 0.30, uIsNight);
+                cloudBright = mix(cloudBright, stormBright, uOvercast * 0.85);
+                vec3 cloudShadow = mix(skyTopEff * 0.72 + vec3(0.16, 0.19, 0.24), skyHorizEff * 0.62, 0.45) * mix(1.0, 0.35, uIsNight);
                 vec3 cloudCol = mix(cloudShadow, cloudBright, clamp(lightDiff + silverLining, 0.0, 1.0));
+                cloudCol += vec3(0.78, 0.88, 1.0) * uLightningFlash * (0.35 + 0.65 * c2);
                 sky = mix(sky, cloudCol, density);
             }
 
-            if (uIsNight > 0.5 && d.y > 0.08) {
+            if (uIsNight > 0.5 && uOvercast < 0.45 && d.y > 0.08) {
                 vec2 starUv = floor(d.xz / (d.y + 0.25) * 160.0);
                 float sVal = hash21(starUv);
-                float star = step(0.994, sVal) * smoothstep(0.08, 0.35, d.y);
+                float star = step(0.994, sVal) * smoothstep(0.08, 0.35, d.y) * (1.0 - uOvercast * 2.0);
                 sky += vec3(0.85, 0.92, 1.0) * star * 0.85;
             }
 
+            sky += vec3(0.65, 0.78, 1.0) * uLightningFlash * 0.42;
             fragColor = vec4(acesFilm(sky * 1.06), 1.0);
         }
     """

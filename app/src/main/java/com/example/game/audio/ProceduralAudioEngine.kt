@@ -30,6 +30,10 @@ class ProceduralAudioEngine {
     @Volatile var inStorm: Boolean = false
     @Volatile var stormStage: Int = 1
     @Volatile var isPaused: Boolean = false
+    @Volatile var weatherRain: Float = 0f
+    @Volatile var weatherWind: Float = 0.16f
+    @Volatile var weatherFog: Float = 0f
+    @Volatile var weatherWetness: Float = 0f
 
     private data class Voice(
         val type: VoiceType,
@@ -44,7 +48,7 @@ class ProceduralAudioEngine {
     )
 
     private enum class VoiceType {
-        SHOT, FOOTSTEP, RELOAD, HIT, HEADSHOT, PICKUP, EXPLOSION, UI_CLICK, STREAK, SIREN
+        SHOT, FOOTSTEP, RELOAD, HIT, HEADSHOT, PICKUP, EXPLOSION, UI_CLICK, STREAK, SIREN, THUNDER
     }
 
     private val pendingVoices = ConcurrentLinkedQueue<Voice>()
@@ -94,7 +98,7 @@ class ProceduralAudioEngine {
         if (dist >= maxDist) return 0f to 0f
         val atten = (1f - dist / maxDist).let { it * it }
         if (dist < 1.5f) return 0f to atten
-        val rightX = cos(listenerYaw)
+        val rightX = -cos(listenerYaw)
         val rightZ = sin(listenerYaw)
         val dot = (dx * rightX + dz * rightZ) / dist
         return dot.coerceIn(-1f, 1f) to atten
@@ -106,7 +110,8 @@ class ProceduralAudioEngine {
         listenerX: Float, listenerZ: Float, listenerYaw: Float,
         srcX: Float, srcZ: Float
     ) {
-        val maxDist = if (silenced) weapon.soundRadius * 0.45f else weapon.soundRadius
+        val weatherMuffle = 1f - weatherFog * 0.18f - weatherRain * 0.12f
+        val maxDist = (if (silenced) weapon.soundRadius * 0.45f else weapon.soundRadius) * weatherMuffle
         val (pan, atten) = compute3dPanAndGain(listenerX, listenerZ, listenerYaw, srcX, srcZ, maxDist)
         if (atten <= 0.02f) return
 
@@ -143,13 +148,28 @@ class ProceduralAudioEngine {
     }
 
     fun playFootstep(biome: Biome, indoor: Boolean) {
-        val freq = if (indoor) 230f else 160f * biome.footstepPitch
-        val noise = if (biome == Biome.WATER || biome == Biome.SWAMP) 0.85f else 0.55f
-        enqueue(Voice(VoiceType.FOOTSTEP, 0.065f, freq, freq * 0.55f, noise, 0.16f, 0f))
+        val wetOutdoors = !indoor && weatherWetness > 0.35f
+        val freq = when {
+            indoor -> 230f
+            wetOutdoors -> 132f * biome.footstepPitch
+            else -> 160f * biome.footstepPitch
+        }
+        val noise = if (biome == Biome.WATER || biome == Biome.SWAMP || wetOutdoors) 0.86f else 0.55f
+        val gain = if (wetOutdoors) 0.21f else 0.16f
+        enqueue(Voice(VoiceType.FOOTSTEP, if (wetOutdoors) 0.082f else 0.065f, freq, freq * 0.52f, noise, gain, 0f))
     }
 
     fun playReload() {
         enqueue(Voice(VoiceType.RELOAD, 0.14f, 620f, 880f, 0.25f, 0.28f, 0f))
+    }
+
+    fun playScopeClick() {
+        enqueue(Voice(VoiceType.UI_CLICK, 0.032f, 1180f, 1520f, 0.12f, 0.22f, 0f))
+    }
+
+    fun playThunder(intensity: Float = 0.85f, pan: Float = 0f) {
+        val clamped = intensity.coerceIn(0.25f, 1.0f)
+        enqueue(Voice(VoiceType.THUNDER, 2.65f, 64f, 22f, 0.72f, 0.78f * clamped, pan.coerceIn(-0.7f, 0.7f)))
     }
 
     fun playHit(headshot: Boolean) {
@@ -225,6 +245,16 @@ class ProceduralAudioEngine {
             val bassNotes = floatArrayOf(55f, 55f, 65.4f, 49f, 55f, 73.4f, 65.4f, 49f)
             val leadNotes = floatArrayOf(220f, 261.6f, 329.6f, 293.7f, 220f, 392f, 329.6f, 261.6f)
 
+            // Continuous weather filter states (zero-GC DSP)
+            var windLpL = 0f
+            var windLpR = 0f
+            var rainPrevL = 0f
+            var rainPrevR = 0f
+            var rainLpL = 0f
+            var rainLpR = 0f
+            var thunderLp = 0f
+            var windWhistlePhase = 0f
+
             while (running) {
                 if (isPaused) {
                     Thread.sleep(30)
@@ -238,6 +268,8 @@ class ProceduralAudioEngine {
 
                 val sfxVol = sfxVolume
                 val musVol = musicVolume
+                val curRain = weatherRain.coerceIn(0f, 1f)
+                val curWind = weatherWind.coerceIn(0f, 1f)
                 val stageIntensity = if (!isInMatch) 0.45f else (0.35f + (stormStage.coerceIn(1, 7) / 7f) * 0.65f)
                 val bpm = if (!isInMatch) 96f else (106f + stormStage * 7f)
                 val beatDur = 60f / bpm
@@ -261,7 +293,7 @@ class ProceduralAudioEngine {
                         right += m
                     }
 
-                    // 2. Environmental ambience (plane / parachute wind / storm crackle)
+                    // 2. Environmental ambience (plane / parachute / storm / dynamic wind & rain!)
                     if (sfxVol > 0.01f && isInMatch) {
                         ambiencePhase += dt
                         if (inPlane) {
@@ -274,6 +306,39 @@ class ProceduralAudioEngine {
                         if (inStorm) {
                             val hum = (sin(2.0 * PI * 112.0 * ambiencePhase).toFloat() * 0.5f + nextNoise() * 0.45f) * 0.15f * sfxVol
                             left += hum; right += hum
+                        }
+
+                        // Realistic gusting wind howl (stereo low-passed noise + airy gust whistle)
+                        if (curWind > 0.04f && !inPlane) {
+                            val gustEnv = 0.58f + 0.28f * sin(ambiencePhase * 0.72f) + 0.14f * sin(ambiencePhase * 1.93f)
+                            val wAlpha = 0.022f + curWind * 0.055f * gustEnv
+                            windLpL += (nextNoise() - windLpL) * wAlpha
+                            windLpR += (nextNoise() - windLpR) * wAlpha
+                            val whistleFreq = 195f + curWind * 145f * gustEnv
+                            windWhistlePhase += (2.0 * PI * whistleFreq * dt).toFloat()
+                            if (windWhistlePhase > 6.283185f) windWhistlePhase -= 6.283185f
+                            val whistle = if (curWind > 0.45f) sin(windWhistlePhase) * (curWind - 0.45f) * 0.048f * gustEnv else 0f
+                            val windGain = curWind * curWind * 0.24f * gustEnv * sfxVol
+                            left += windLpL * windGain + whistle * sfxVol
+                            right += windLpR * windGain + whistle * 0.85f * sfxVol
+                        }
+
+                        // Realistic enveloping rain patter (band-shaped stereo rain hiss + soft droplet ticks)
+                        if (curRain > 0.03f && !inPlane) {
+                            val nL = nextNoise()
+                            val nR = nextNoise()
+                            val hpL = nL - rainPrevL * 0.65f
+                            val hpR = nR - rainPrevR * 0.65f
+                            rainPrevL = nL
+                            rainPrevR = nR
+                            rainLpL += (hpL - rainLpL) * 0.34f
+                            rainLpR += (hpR - rainLpR) * 0.34f
+                            // Occasional crisp raindrop micro-clicks on helmet/gear
+                            val dropL = if (abs(nL) > 0.9965f) nL * 0.38f else 0f
+                            val dropR = if (abs(nR) > 0.9965f) nR * 0.38f else 0f
+                            val rainGain = (0.045f + curRain * 0.165f) * curRain * sfxVol
+                            left += (rainLpL + dropL) * rainGain
+                            right += (rainLpR + dropR) * rainGain
                         }
                     }
 
@@ -293,10 +358,21 @@ class ProceduralAudioEngine {
                         val env = when (v.type) {
                             VoiceType.SIREN -> sin(t * PI).toFloat()
                             VoiceType.STREAK -> (1f - t) * (0.6f + 0.4f * sin(t * 18f))
+                            VoiceType.THUNDER -> {
+                                val swell = (t * 8f).coerceAtMost(1f)
+                                val roll = 0.65f + 0.35f * sin(t * 22f)
+                                swell * exp(-t * 1.9f) * roll
+                            }
                             else -> exp(-t * 5.2f)
                         }
                         val tone = sin(v.phase)
-                        val raw = (tone * (1f - v.noiseMix) + nextNoise() * v.noiseMix) * env * v.gain * sfxVol
+                        val noiseSample = if (v.type == VoiceType.THUNDER) {
+                            thunderLp += (nextNoise() - thunderLp) * 0.045f
+                            thunderLp * 2.4f
+                        } else {
+                            nextNoise()
+                        }
+                        val raw = (tone * (1f - v.noiseMix) + noiseSample * v.noiseMix) * env * v.gain * sfxVol
                         val lGain = sqrt((1f - v.pan) * 0.5f)
                         val rGain = sqrt((1f + v.pan) * 0.5f)
                         left += raw * lGain

@@ -180,13 +180,15 @@ class BotAiController(
         val fwdX = sin(bot.yaw)
         val fwdZ = cos(bot.yaw)
 
+        val weatherVisScale = (1f - engine.weatherFogDensity * 0.54f - engine.weatherRainIntensity * 0.18f).coerceIn(0.32f, 1.0f)
         for (j in 0 until actors.size) {
             val other = actors[j]
             if (!other.alive || other.id == bot.id || other.dropPhase != DropPhase.LANDED) continue
             val dx = other.x - bot.x
             val dz = other.z - bot.z
             val dSq = dx * dx + dz * dz
-            val maxVision = if (other.isHiddenInBush && other.isCrouching) 12f else 88f
+            val baseVision = if (other.isHiddenInBush && other.isCrouching) 12f else 88f
+            val maxVision = (baseVision * weatherVisScale).coerceAtLeast(10f)
             if (dSq > maxVision * maxVision) continue
 
             val dist = sqrt(dSq).coerceAtLeast(0.1f)

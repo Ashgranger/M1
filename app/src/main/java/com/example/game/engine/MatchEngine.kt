@@ -13,6 +13,7 @@ import com.example.game.config.Rarity
 import com.example.game.config.StormConfig
 import com.example.game.config.TimeOfDay
 import com.example.game.config.WeaponClass
+import com.example.game.config.WeatherCondition
 import com.example.game.config.WorldConfig
 import com.example.game.entities.Actor
 import com.example.game.entities.AirdropCrate
@@ -96,14 +97,42 @@ class MatchEngine(
     var nextStormRadius = StormConfig.STAGES[0].targetRadius
     private var nextAirdropTime = 65f
 
-    // Camera & juice state (read by OpenGL renderer)
+    // Camera, recoil & optics state (read by OpenGL renderer)
     var cameraShake = 0f
     var recoilPitchOffset = 0f
+    var recoilYawOffset = 0f
+    var sustainedFireBloom = 0f
+    var breathStamina = 1.0f
+    var holdingBreathActive = false
+    private var recoilHorizSign = 1f
     var hitMarkerAlpha = 0f
     var hitMarkerHeadshot = false
     var slowMoTimer = 0f
     var spectateIndex = 0
     private var resultEmitted = false
+
+    // Dynamic Weather Simulation (impacts visibility, wet shaders, wind drift, AI spotting & audio)
+    var currentWeather: WeatherCondition = when (rng.nextInt(100)) {
+        in 0..34 -> WeatherCondition.CLEAR
+        in 35..59 -> WeatherCondition.WINDY
+        in 60..79 -> WeatherCondition.DENSE_FOG
+        else -> WeatherCondition.RAIN_STORM
+    }
+    private var weatherCycleTimer = 26f + rng.nextFloat() * 14f
+    var weatherFogDensity = currentWeather.targetFog * 0.55f
+    var weatherRainIntensity = currentWeather.targetRain * 0.55f
+    var weatherWindStrength = currentWeather.targetWind
+    var weatherWindAngleRad = rng.nextFloat() * (2f * PI.toFloat())
+    var weatherWindX = cos(weatherWindAngleRad) * (4f + currentWeather.targetWind * 20f)
+    var weatherWindZ = sin(weatherWindAngleRad) * (4f + currentWeather.targetWind * 20f)
+    var weatherWetness = if (currentWeather == WeatherCondition.RAIN_STORM) 0.5f else 0f
+    var weatherOvercast = currentWeather.targetOvercast * 0.65f
+    var lightningFlashAlpha = 0f
+    private var nextLightningTimer = 7f + rng.nextFloat() * 8f
+    private var pendingThunderDelay = -1f
+    private var pendingThunderIntensity = 0f
+    private var pendingThunderPan = 0f
+    private val bulletTrailScratch = FloatArray(3)
 
     // Tracking for personal bests & progression
     private var airdropsLootedByHuman = 0
@@ -222,6 +251,32 @@ class MatchEngine(
         audio.playUiClick()
     }
 
+    fun setPreferredScopeTier(tier: Int) {
+        val valid = when (tier) {
+            1, 2, 4, 8 -> tier
+            else -> 2
+        }
+        if (input.preferredScopeTier != valid) {
+            input.preferredScopeTier = valid
+            audio.playScopeClick()
+        }
+    }
+
+    fun resolveScopeMode(actor: Actor): ScopeMode {
+        val w = actor.activeWeapon()
+        if (!actor.isHuman || !actor.isAiming || w == null || actor.dropPhase != DropPhase.LANDED) {
+            return ScopeMode.NONE
+        }
+        val maxTier = w.weaponClass.maxScopeZoom
+        val desired = input.preferredScopeTier.coerceAtMost(maxTier)
+        return when {
+            desired >= 8 && maxTier >= 8 -> ScopeMode.SCOPE_8X
+            desired >= 4 && maxTier >= 4 -> ScopeMode.SCOPE_4X
+            desired >= 2 && maxTier >= 2 -> ScopeMode.SCOPE_2X
+            else -> ScopeMode.HOLO_1X
+        }
+    }
+
     fun getObservedActor(): Actor {
         if (human.alive) return human
         val spec = actors.getOrNull(spectateIndex)
@@ -314,12 +369,18 @@ class MatchEngine(
         // Update 7-stage Storm & mid-match Airdrops
         updateStormAndAirdrops(dt)
 
+        // Update Dynamic Weather (Fog, Rain, Gusting Wind & Lightning/Thunder)
+        updateWeather(dt)
+
         // Update Projectiles, Tracers, Particles, Smoke Clouds & Damage Numbers
         updatePools(dt)
 
-        // Decay feedback effects
+        // Decay feedback effects & smooth weapon recoil spring recovery
+        val recovRate = human.activeWeapon()?.weaponClass?.recoilRecovery ?: 10.5f
         cameraShake = (cameraShake - clampedDt * 2.8f).coerceAtLeast(0f)
-        recoilPitchOffset *= (1f - (clampedDt * 12f).coerceAtMost(0.95f))
+        recoilPitchOffset *= (1f - (clampedDt * recovRate).coerceAtMost(0.92f))
+        recoilYawOffset *= (1f - (clampedDt * (recovRate * 0.9f)).coerceAtMost(0.92f))
+        sustainedFireBloom = (sustainedFireBloom - clampedDt * 1.45f).coerceAtLeast(0f)
         hitMarkerAlpha = (hitMarkerAlpha - clampedDt * 4.5f).coerceAtLeast(0f)
         if (killStreakTimer > 0f) {
             killStreakTimer -= clampedDt
@@ -342,12 +403,16 @@ class MatchEngine(
             sIdx--
         }
 
-        // Sync ambient audio state
+        // Sync ambient & weather audio state
         val obs = getObservedActor()
         audio.inPlane = obs.dropPhase == DropPhase.IN_PLANE
         audio.inParachute = obs.dropPhase == DropPhase.FREEFALL || obs.dropPhase == DropPhase.PARACHUTE
         audio.inStorm = isInStorm(obs.x, obs.z)
         audio.stormStage = stormStageIdx + 1
+        audio.weatherRain = weatherRainIntensity
+        audio.weatherWind = weatherWindStrength
+        audio.weatherFog = weatherFogDensity
+        audio.weatherWetness = weatherWetness
 
         // Check Victory condition (1 alive)
         val aliveCount = actors.count { it.alive }
@@ -396,10 +461,21 @@ class MatchEngine(
 
         // Look rotation (touch + gyro + mouse) — right-handed OpenGL: decreasing yaw turns RIGHT, increasing yaw turns LEFT
         input.consumeLookDelta(lookScratch)
-        val sens = settings.lookSensitivity * (if (human.isAiming && human.activeWeapon()?.hasScope == true) 0.40f else if (human.isAiming) 0.68f else 1f)
+        val activeScope = resolveScopeMode(human)
+        val sens = settings.lookSensitivity * activeScope.sensScale
         val inv = if (settings.invertY) -1f else 1f
         human.yaw -= lookScratch[0] * sens
         human.pitch = (human.pitch + lookScratch[1] * sens * inv).coerceIn(-1.15f, 1.15f)
+
+        // Hold-Breath optical stabilizer for 4x & 8x scopes
+        val canHoldBreath = (activeScope == ScopeMode.SCOPE_4X || activeScope == ScopeMode.SCOPE_8X) && input.holdBreathHeld
+        if (canHoldBreath && breathStamina > 0.04f) {
+            holdingBreathActive = true
+            breathStamina = (breathStamina - dt * 0.22f).coerceAtLeast(0f)
+        } else {
+            holdingBreathActive = false
+            breathStamina = (breathStamina + dt * 0.28f).coerceAtMost(1f)
+        }
 
         // Optional Aim Assist: gently magnetize crosshair toward visible nearby enemy when aiming/firing
         if (settings.aimAssistEnabled && (input.aimHeld || input.fireHeld) && human.dropPhase == DropPhase.LANDED) {
@@ -940,6 +1016,59 @@ class MatchEngine(
         return dx * dx + dz * dz > stormRadius * stormRadius
     }
 
+    private fun updateWeather(dt: Float) {
+        weatherCycleTimer -= dt
+        if (weatherCycleTimer <= 0f) {
+            weatherCycleTimer = 38f + rng.nextFloat() * 28f
+            val candidates = WeatherCondition.entries.filter { it != currentWeather }
+            currentWeather = candidates[rng.nextInt(candidates.size)]
+        }
+
+        // Smooth atmospheric transitions
+        val blend = (dt * 0.16f).coerceAtMost(1f)
+        weatherFogDensity += (currentWeather.targetFog - weatherFogDensity) * blend
+        weatherRainIntensity += (currentWeather.targetRain - weatherRainIntensity) * blend
+        weatherWindStrength += (currentWeather.targetWind - weatherWindStrength) * blend
+        weatherOvercast += (currentWeather.targetOvercast - weatherOvercast) * blend
+
+        // Surfaces get glossy & wet during rain and dry gradually afterward
+        if (weatherRainIntensity > 0.12f) {
+            weatherWetness = (weatherWetness + dt * 0.14f * weatherRainIntensity).coerceAtMost(1f)
+        } else {
+            weatherWetness = (weatherWetness - dt * 0.035f).coerceAtLeast(0f)
+        }
+
+        // Shifting gusting wind vector (m/s) that drifts long-range bullets & slants 3D rain
+        weatherWindAngleRad = (weatherWindAngleRad + dt * 0.035f) % (2f * PI.toFloat())
+        val gustMult = 0.78f + 0.22f * sin(matchTimeSec * 0.65f) + 0.10f * cos(matchTimeSec * 1.45f)
+        val windSpeedMs = (3.5f + weatherWindStrength * 24.5f) * gustMult
+        weatherWindX = cos(weatherWindAngleRad) * windSpeedMs
+        weatherWindZ = sin(weatherWindAngleRad) * windSpeedMs
+
+        // Lightning flashes & speed-of-sound delayed rolling thunder during Rain Storm
+        lightningFlashAlpha = (lightningFlashAlpha - dt * 3.4f).coerceAtLeast(0f)
+        if (pendingThunderDelay > 0f) {
+            pendingThunderDelay -= dt
+            if (pendingThunderDelay <= 0f) {
+                audio.playThunder(pendingThunderIntensity, pendingThunderPan)
+                if (pendingThunderIntensity > 0.72f) {
+                    cameraShake = (cameraShake + 0.16f).coerceAtMost(0.55f)
+                }
+            }
+        }
+        if (weatherRainIntensity > 0.55f && phase == MatchPhase.ACTIVE) {
+            nextLightningTimer -= dt
+            if (nextLightningTimer <= 0f) {
+                nextLightningTimer = 9f + rng.nextFloat() * 14f
+                val intensity = 0.55f + rng.nextFloat() * 0.45f
+                lightningFlashAlpha = intensity
+                pendingThunderDelay = 0.55f + (1f - intensity) * 1.65f
+                pendingThunderIntensity = intensity
+                pendingThunderPan = (rng.nextFloat() * 2f - 1f) * 0.65f
+            }
+        }
+    }
+
     fun fireWeapon(shooter: Actor, aimYaw: Float, aimPitch: Float) {
         val w = shooter.activeWeapon() ?: return
         if (w.magAmmo <= 0 || shooter.reloading) return
@@ -961,11 +1090,10 @@ class MatchEngine(
         }
         botAi.notifyGunshot(shooter.id, shooter.x, shooter.z, if (w.isSilenced) w.weaponClass.soundRadius * 0.4f else w.weaponClass.soundRadius, actors)
 
-        // Muzzle flash & shell casing particles
+        // Muzzle flash & brass shell casing ejection (right side in right-handed OpenGL basis)
         if (!w.isSilenced) {
             pools.spawnParticle(eyeX + sin(aimYaw) * 0.6f, eyeY - 0.08f, eyeZ + cos(aimYaw) * 0.6f, 0f, 0.5f, 0f, 1.0f, 0.85f, 0.35f, 0.42f, 0.07f, 0f)
         }
-        // Shell casing ejection (right side of receiver in right-handed OpenGL basis)
         val rightX = -cos(aimYaw)
         val rightZ = sin(aimYaw)
         pools.spawnParticle(
@@ -974,79 +1102,97 @@ class MatchEngine(
             0.92f, 0.76f, 0.25f, 0.10f, 0.55f, 16f
         )
 
+        // Realistic multi-axis recoil (vertical climb + horizontal kick + sustained fire bloom)
+        val crouchStab = if (shooter.isCrouching) 0.72f else 1.0f
+        val adsStab = if (shooter.isAiming) 0.74f else 1.0f
+        val breathStab = if (shooter.isHuman && holdingBreathActive) 0.64f else 1.0f
+        val stabilityMult = crouchStab * adsStab * breathStab
+        val bloomFactor = if (shooter.isHuman) (1f + sustainedFireBloom * 0.65f) else 1f
+
+        val shotYaw = aimYaw + (if (shooter.isHuman) recoilYawOffset else 0f)
+        val shotPitch = (aimPitch + (if (shooter.isHuman) recoilPitchOffset else 0f)).coerceIn(-1.18f, 1.18f)
+
         if (shooter.isHuman) {
-            cameraShake = (cameraShake + w.effectiveRecoil * 0.12f).coerceAtMost(0.85f)
-            recoilPitchOffset = (recoilPitchOffset + w.effectiveRecoil * 0.015f).coerceAtMost(0.14f)
-            shooter.pitch = (shooter.pitch + w.effectiveRecoil * 0.008f).coerceAtMost(1.15f)
+            val vKick = w.effectiveRecoil * stabilityMult * bloomFactor
+            val hKick = w.weaponClass.horizontalRecoil * stabilityMult * bloomFactor * (0.45f + rng.nextFloat() * 0.75f)
+            if (rng.nextFloat() < 0.62f) recoilHorizSign = -recoilHorizSign
+            cameraShake = (cameraShake + vKick * 0.11f).coerceAtMost(0.85f)
+            recoilPitchOffset = (recoilPitchOffset + vKick * 0.017f).coerceAtMost(0.16f)
+            recoilYawOffset = (recoilYawOffset + recoilHorizSign * hKick * 0.013f).coerceIn(-0.09f, 0.09f)
+            shooter.pitch = (shooter.pitch + vKick * 0.0085f).coerceAtMost(1.15f)
+            shooter.yaw += recoilHorizSign * hKick * 0.0038f
+            sustainedFireBloom = (sustainedFireBloom + (if (w.weaponClass.autoFire) 0.14f else 0.22f)).coerceAtMost(1.0f)
         }
 
-        // Physical projectile weapons (Rocket Launcher & Crossbow)
-        if (!w.weaponClass.isHitscan) {
-            val dx = sin(aimYaw) * cos(aimPitch)
-            val dy = sin(aimPitch)
-            val dz = cos(aimYaw) * cos(aimPitch)
+        // Rocket Launcher & Crossbow physical projectiles
+        if (w.weaponClass == WeaponClass.ROCKET_LAUNCHER || w.weaponClass == WeaponClass.CROSSBOW) {
+            val dx = sin(shotYaw) * cos(shotPitch)
+            val dy = sin(shotPitch)
+            val dz = cos(shotYaw) * cos(shotPitch)
             val kind = if (w.weaponClass == WeaponClass.ROCKET_LAUNCHER) ProjectileKind.ROCKET else ProjectileKind.CROSSBOW_BOLT
             pools.spawnProjectile(
-                kind, shooter.id,
-                eyeX + dx * 0.8f, eyeY + dy * 0.8f, eyeZ + dz * 0.8f,
-                dx * w.weaponClass.projectileSpeed, dy * w.weaponClass.projectileSpeed, dz * w.weaponClass.projectileSpeed,
-                w.effectiveDamage, w.weaponClass.splashRadius, 4.5f, w.weaponClass.id
+                kind = kind,
+                ownerId = shooter.id,
+                x = eyeX + dx * 0.8f, y = eyeY + dy * 0.8f, z = eyeZ + dz * 0.8f,
+                vx = dx * w.weaponClass.projectileSpeed,
+                vy = dy * w.weaponClass.projectileSpeed,
+                vz = dz * w.weaponClass.projectileSpeed,
+                damage = w.effectiveDamage,
+                radius = w.weaponClass.splashRadius,
+                life = 4.5f,
+                weaponId = w.weaponClass.id,
+                weaponLabel = w.weaponClass.displayName,
+                gravity = w.weaponClass.bulletGravity,
+                drag = w.weaponClass.airDrag,
+                headshotMult = w.weaponClass.headshotMult,
+                maxRange = w.weaponClass.range,
+                trailRgb = shooter.trailRgb
             )
             return
         }
 
-        // Hitscan pellets (1 for rifles/snipers, 8 for Shotgun)
-        val adsSpreadMult = if (shooter.isAiming) 0.35f else 1.0f
-        val spreadRad = Math.toRadians((w.effectiveSpread * adsSpreadMult).toDouble()).toFloat()
+        // REALISTIC BALLISTICS FOR ALL FIREARM CLASSES (muzzle velocity, travel time, bullet drop, air drag & crosswind!)
+        val adsSpreadMult = when {
+            shooter.isHuman && holdingBreathActive -> 0.14f
+            shooter.isAiming -> 0.28f
+            else -> 1.0f
+        }
+        val moveSpread = if (sqrt(shooter.vx * shooter.vx + shooter.vz * shooter.vz) > 1.5f) 1.28f else 1.0f
+        val effectiveSpreadDeg = w.effectiveSpread * adsSpreadMult * crouchStab * moveSpread * (1f + (if (shooter.isHuman) sustainedFireBloom * 0.85f else 0f))
+        val spreadRad = Math.toRadians(effectiveSpreadDeg.toDouble()).toFloat()
+        val muzzleSpeed = w.weaponClass.projectileSpeed.coerceAtLeast(180f)
+        val maxFlightLife = (w.weaponClass.range / muzzleSpeed * 1.45f).coerceIn(0.32f, 3.6f)
+        // Subtle 50m sight-zeroing elevation so short-range shots land dead-center while 100m-400m shots visibly drop!
+        val zeroLiftRad = (0.5f * w.weaponClass.bulletGravity * 45f) / (muzzleSpeed * muzzleSpeed)
+
         for (p in 0 until w.weaponClass.pellets) {
-            val sYaw = aimYaw + (rng.nextFloat() * 2f - 1f) * spreadRad
-            val sPitch = aimPitch + (rng.nextFloat() * 2f - 1f) * spreadRad
+            val sYaw = shotYaw + (rng.nextFloat() * 2f - 1f) * spreadRad
+            val sPitch = (shotPitch + zeroLiftRad + (rng.nextFloat() * 2f - 1f) * spreadRad).coerceIn(-1.25f, 1.25f)
             val dx = sin(sYaw) * cos(sPitch)
             val dy = sin(sPitch)
             val dz = cos(sYaw) * cos(sPitch)
+            val spawnX = eyeX + dx * 0.45f
+            val spawnY = eyeY - 0.05f + dy * 0.45f
+            val spawnZ = eyeZ + dz * 0.45f
 
-            val worldHit = world.spatialGrid.raycastWorld(eyeX, eyeY, eyeZ, dx, dy, dz, w.weaponClass.range, world.terrain)
-            var hitDist = worldHit.distance
-            var hitActor: Actor? = null
-            var hitHeadshot = false
-
-            // Test ray vs all alive actors
-            for (i in 0 until actors.size) {
-                val target = actors[i]
-                if (!target.alive || target.id == shooter.id || target.dropPhase == DropPhase.IN_PLANE) continue
-                val tx = target.x - eyeX
-                val tz = target.z - eyeZ
-                val proj = tx * dx + ((target.y + 1.0f) - eyeY) * dy + tz * dz
-                if (proj < 0.5f || proj > hitDist) continue
-                val closestX = eyeX + dx * proj
-                val closestY = eyeY + dy * proj
-                val closestZ = eyeZ + dz * proj
-                val hDistSq = (closestX - target.x) * (closestX - target.x) + (closestZ - target.z) * (closestZ - target.z)
-                val targetHeight = if (target.isCrouching) WorldConfig.PLAYER_CROUCH_HEIGHT else WorldConfig.PLAYER_HEIGHT
-                if (hDistSq <= 0.62f * 0.62f && closestY >= target.y - 0.1f && closestY <= target.y + targetHeight + 0.18f) {
-                    hitDist = proj
-                    hitActor = target
-                    hitHeadshot = closestY >= target.y + targetHeight - 0.42f
-                }
-            }
-
-            val endX = eyeX + dx * hitDist
-            val endY = eyeY + dy * hitDist
-            val endZ = eyeZ + dz * hitDist
-            pools.spawnTracer(eyeX, eyeY - 0.08f, eyeZ, endX, endY, endZ, shooter.trailRgb)
-
-            if (hitActor != null) {
-                shooter.shotsHit++
-                val dmg = w.effectiveDamage * (if (hitHeadshot) w.weaponClass.headshotMult else 1f)
-                applyDamage(hitActor, shooter, dmg, hitHeadshot, w.weaponClass.displayName, shooter.x, shooter.z, w.weaponClass.id)
-                spawnImpactSparks(endX, endY, endZ, 1f, 0.2f, 0.35f)
-            } else if (worldHit.hit) {
-                spawnImpactSparks(endX, endY, endZ, 1f, 0.85f, 0.4f)
-                val col = worldHit.collider
-                if (col != null) {
-                    handlePropHit(col, w.effectiveDamage, shooter)
-                }
-            }
+            pools.spawnProjectile(
+                kind = ProjectileKind.BULLET,
+                ownerId = shooter.id,
+                x = spawnX, y = spawnY, z = spawnZ,
+                vx = dx * muzzleSpeed,
+                vy = dy * muzzleSpeed,
+                vz = dz * muzzleSpeed,
+                damage = w.effectiveDamage,
+                radius = 0f,
+                life = maxFlightLife,
+                weaponId = w.weaponClass.id,
+                weaponLabel = w.weaponClass.displayName,
+                gravity = w.weaponClass.bulletGravity,
+                drag = w.weaponClass.airDrag,
+                headshotMult = w.weaponClass.headshotMult,
+                maxRange = w.weaponClass.range,
+                trailRgb = shooter.trailRgb
+            )
         }
     }
 
@@ -1288,20 +1434,110 @@ class MatchEngine(
     }
 
     private fun updatePools(dt: Float) {
-        // Projectiles (Rockets, Crossbow bolts, Grenades)
+        // Physical Ballistic Projectiles (Bullets, Crossbow Bolts, Rockets, Grenades)
         for (p in pools.projectiles) {
             if (!p.active) continue
             p.life -= dt
+            val owner = actors.getOrNull(p.ownerId)
+
+            // 1. High-velocity physical ballistic bullets & crossbow bolts with swept raycast collision!
+            if (p.kind == ProjectileKind.BULLET || p.kind == ProjectileKind.CROSSBOW_BOLT) {
+                p.prevX = p.x; p.prevY = p.y; p.prevZ = p.z
+
+                // Realistic gravity drop + air drag + crosswind drift
+                p.vy -= p.gravity * dt
+                val dragScale = (1f - p.drag * dt).coerceIn(0.65f, 1.0f)
+                p.vx *= dragScale
+                p.vy *= dragScale
+                p.vz *= dragScale
+                val windFactor = if (p.kind == ProjectileKind.CROSSBOW_BOLT) 0.48f else 0.20f
+                p.vx += weatherWindX * windFactor * dt
+                p.vz += weatherWindZ * windFactor * dt
+
+                val nx = p.x + p.vx * dt
+                val ny = p.y + p.vy * dt
+                val nz = p.z + p.vz * dt
+                val sdx = nx - p.prevX
+                val sdy = ny - p.prevY
+                val sdz = nz - p.prevZ
+                val stepLen = sqrt(sdx * sdx + sdy * sdy + sdz * sdz).coerceAtLeast(0.001f)
+                val dirX = sdx / stepLen
+                val dirY = sdy / stepLen
+                val dirZ = sdz / stepLen
+
+                val worldHit = world.spatialGrid.raycastWorld(
+                    p.prevX, p.prevY, p.prevZ,
+                    dirX, dirY, dirZ,
+                    stepLen, world.terrain
+                )
+                var hitDist = if (worldHit.hit) worldHit.distance else stepLen
+                var hitActor: Actor? = null
+                var hitHeadshot = false
+
+                // Swept capsule hit test against all alive actors (never tunnels even at 680 m/s!)
+                for (i in 0 until actors.size) {
+                    val target = actors[i]
+                    if (!target.alive || target.id == p.ownerId || target.dropPhase == DropPhase.IN_PLANE) continue
+                    val tx = target.x - p.prevX
+                    val tz = target.z - p.prevZ
+                    val proj = (tx * dirX + ((target.y + 1.0f) - p.prevY) * dirY + tz * dirZ).coerceIn(0f, hitDist)
+                    val closestX = p.prevX + dirX * proj
+                    val closestY = p.prevY + dirY * proj
+                    val closestZ = p.prevZ + dirZ * proj
+                    val hDistSq = (closestX - target.x) * (closestX - target.x) + (closestZ - target.z) * (closestZ - target.z)
+                    val targetHeight = if (target.isCrouching) WorldConfig.PLAYER_CROUCH_HEIGHT else WorldConfig.PLAYER_HEIGHT
+                    if (hDistSq <= 0.64f * 0.64f && closestY >= target.y - 0.1f && closestY <= target.y + targetHeight + 0.18f) {
+                        hitDist = proj
+                        hitActor = target
+                        hitHeadshot = closestY >= target.y + targetHeight - 0.42f
+                    }
+                }
+
+                val endX = p.prevX + dirX * hitDist
+                val endY = p.prevY + dirY * hitDist
+                val endZ = p.prevZ + dirZ * hitDist
+                p.distanceTraveled += hitDist
+
+                // Curved ballistic tracer segment along flight path
+                bulletTrailScratch[0] = p.trailR
+                bulletTrailScratch[1] = p.trailG
+                bulletTrailScratch[2] = p.trailB
+                pools.spawnTracer(p.prevX, p.prevY, p.prevZ, endX, endY, endZ, bulletTrailScratch, duration = 0.065f)
+
+                if (hitActor != null) {
+                    if (owner != null) owner.shotsHit++
+                    // Realistic gentle range damage falloff beyond 60% effective range
+                    val rangeRatio = (p.distanceTraveled / p.maxRange.coerceAtLeast(1f)).coerceIn(0f, 1.5f)
+                    val falloff = if (rangeRatio > 0.60f) (1f - (rangeRatio - 0.60f) * 0.45f).coerceIn(0.65f, 1f) else 1f
+                    val dmg = p.damage * falloff * (if (hitHeadshot) p.headshotMult else 1f)
+                    val label = p.weaponLabel.ifEmpty { "Rifle" }
+                    applyDamage(hitActor, owner, dmg, hitHeadshot, label, owner?.x ?: p.prevX, owner?.z ?: p.prevZ, p.weaponId)
+                    spawnImpactSparks(endX, endY, endZ, 1f, 0.22f, 0.32f)
+                    p.active = false
+                } else if (worldHit.hit) {
+                    spawnImpactSparks(endX, endY, endZ, 1f, 0.85f, 0.42f)
+                    worldHit.collider?.let { col ->
+                        if (owner != null) handlePropHit(col, p.damage, owner)
+                    }
+                    p.active = false
+                } else {
+                    p.x = nx; p.y = ny; p.z = nz
+                    if (p.life <= 0f || p.distanceTraveled >= p.maxRange) {
+                        p.active = false
+                    }
+                }
+                continue
+            }
+
+            // 2. Rockets & Thrown Grenades
             val grav = when (p.kind) {
-                ProjectileKind.ROCKET -> 0f
-                ProjectileKind.CROSSBOW_BOLT -> 9.8f
+                ProjectileKind.ROCKET -> p.gravity
                 else -> 22f
             }
             p.vy -= grav * dt
             val nx = p.x + p.vx * dt
             val ny = p.y + p.vy * dt
             val nz = p.z + p.vz * dt
-            val owner = actors.getOrNull(p.ownerId)
             val groundY = world.terrain.getHeight(nx, nz)
 
             // Trail smoke for rockets
@@ -1310,21 +1546,18 @@ class MatchEngine(
             }
 
             var detonated = p.life <= 0f
-            if (p.kind == ProjectileKind.ROCKET || p.kind == ProjectileKind.CROSSBOW_BOLT) {
-                // Direct hit check against actors
+            if (p.kind == ProjectileKind.ROCKET) {
                 for (i in 0 until actors.size) {
                     val t = actors[i]
                     if (!t.alive || t.id == p.ownerId || t.dropPhase != DropPhase.LANDED) continue
                     val dSq = (t.x - nx) * (t.x - nx) + (t.z - nz) * (t.z - nz)
-                    if (dSq < 1.1f * 1.1f && ny >= t.y && ny <= t.y + 2.0f) {
-                        if (p.kind == ProjectileKind.CROSSBOW_BOLT) {
-                            applyDamage(t, owner, p.damage, ny > t.y + 1.4f, "Shadow Crossbow", p.x, p.z, p.weaponId)
-                        }
+                    if (dSq < 1.15f * 1.15f && ny >= t.y && ny <= t.y + 2.0f) {
                         detonated = true
                         break
                     }
                 }
                 if (ny <= groundY + 0.1f) detonated = true
+                p.x = nx; p.y = ny; p.z = nz
             } else {
                 // Grenade ground bounce
                 if (ny <= groundY + 0.15f) {
@@ -1334,10 +1567,6 @@ class MatchEngine(
                 } else {
                     p.x = nx; p.y = ny; p.z = nz
                 }
-            }
-
-            if (p.kind == ProjectileKind.ROCKET || p.kind == ProjectileKind.CROSSBOW_BOLT) {
-                p.x = nx; p.y = ny; p.z = nz
             }
 
             if (detonated) {
@@ -1357,7 +1586,7 @@ class MatchEngine(
                             }
                         }
                     }
-                    ProjectileKind.CROSSBOW_BOLT -> spawnImpactSparks(p.x, p.y, p.z, 0.8f, 0.9f, 1f)
+                    else -> Unit
                 }
             }
         }
@@ -1616,13 +1845,37 @@ class MatchEngine(
         }
 
         val activeW = obs.activeWeapon()
-        val scopeMode = if (obs.isHuman && obs.isAiming && activeW != null) {
-            when {
-                activeW.hasScope -> ScopeMode.SNIPER
-                activeW.hasRedDot -> ScopeMode.RED_DOT
-                else -> ScopeMode.NONE
+        val scopeMode = resolveScopeMode(obs)
+        val maxScopeTier = activeW?.weaponClass?.maxScopeZoom ?: 2
+
+        // Live optical laser rangefinder (raycast forward when scoped in 2x/4x/8x!)
+        var rangeMeters = 0
+        if (scopeMode != ScopeMode.NONE && obs.isHuman) {
+            val eyeX = obs.x
+            val eyeY = obs.y + if (obs.isCrouching) 1.10f else 1.62f
+            val eyeZ = obs.z
+            val dx = sin(obs.yaw) * cos(obs.pitch)
+            val dy = sin(obs.pitch)
+            val dz = cos(obs.yaw) * cos(obs.pitch)
+            val worldHit = world.spatialGrid.raycastWorld(eyeX, eyeY, eyeZ, dx, dy, dz, 450f, world.terrain)
+            var bestDist = worldHit.distance
+            for (i in 0 until actors.size) {
+                val target = actors[i]
+                if (!target.alive || target.id == obs.id || target.dropPhase != DropPhase.LANDED) continue
+                val tx = target.x - eyeX
+                val tz = target.z - eyeZ
+                val proj = tx * dx + ((target.y + 1.0f) - eyeY) * dy + tz * dz
+                if (proj < 1f || proj > bestDist) continue
+                val cx = eyeX + dx * proj
+                val cy = eyeY + dy * proj
+                val cz = eyeZ + dz * proj
+                val hSq = (cx - target.x) * (cx - target.x) + (cz - target.z) * (cz - target.z)
+                if (hSq < 0.85f * 0.85f && cy >= target.y - 0.1f && cy <= target.y + 2.1f) {
+                    bestDist = proj
+                }
             }
-        } else ScopeMode.NONE
+            rangeMeters = bestDist.toInt().coerceIn(5, 450)
+        }
 
         // Nearby interact prompt (airdrop / loot / vehicle)
         val nearDrop = airdrops.firstOrNull {
@@ -1664,6 +1917,7 @@ class MatchEngine(
         }
 
         val groundY = world.terrain.getHeight(obs.x, obs.z)
+        val windSpeedKmh = (sqrt(weatherWindX * weatherWindX + weatherWindZ * weatherWindZ) * 3.6f).toInt().coerceIn(2, 95)
         hudSnapshot = MatchHudState(
             phase = phase,
             matchmakingFound = 30,
@@ -1699,6 +1953,18 @@ class MatchEngine(
             interactPrompt = prompt,
             canEnterVehicle = nearVeh || veh != null,
             scopeMode = scopeMode,
+            selectedScopeTier = input.preferredScopeTier.coerceAtMost(maxScopeTier),
+            maxScopeTier = maxScopeTier,
+            scopeRangeMeters = rangeMeters,
+            holdingBreath = holdingBreathActive,
+            breathStamina = breathStamina,
+            recoilBloomNorm = sustainedFireBloom,
+            weatherLabel = currentWeather.label,
+            rainIntensity = weatherRainIntensity,
+            fogDensity = weatherFogDensity,
+            windSpeedKmh = windSpeedKmh,
+            windAngleRad = weatherWindAngleRad,
+            lightningFlashAlpha = lightningFlashAlpha,
             playersAlive = actors.count { it.alive },
             kills = human.kills,
             stormStage = stormStageIdx + 1,

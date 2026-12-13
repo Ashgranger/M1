@@ -43,6 +43,7 @@ data class SoldierRenderSpec(
     val y: Float = 0f,
     val z: Float = 0f,
     val yawDeg: Float = 0f,
+    val aimPitchDeg: Float = 0f,
     val animTime: Float = 0f,
     val idleTime: Float = 0f,
     val isMoving: Boolean = false,
@@ -98,6 +99,7 @@ class SoldierRenderer(
             y = a.y,
             z = a.z,
             yawDeg = Math.toDegrees(a.yaw.toDouble()).toFloat(),
+            aimPitchDeg = Math.toDegrees(a.pitch.toDouble()).toFloat().coerceIn(-38f, 38f),
             animTime = a.animTime,
             idleTime = idleTime,
             isMoving = speedSq > 0.36f,
@@ -322,9 +324,11 @@ class SoldierRenderer(
         // Left Leg (Thigh -> Knee -> Calf -> Multi-Part Combat Boot)
         drawBone(rootMat, meshes.thigh, hipLX, hipLY, hipLZ, kneeL[0], kneeL[1], kneeL[2], 0.185f, 0.195f, pantsR, pantsG, pantsB, MaterialIds.MAT_CLOTH, textures.pantsTex)
         drawBone(rootMat, meshes.calf, kneeL[0], kneeL[1], kneeL[2], ankleLX, ankleLY, ankleLZ, 0.145f, 0.155f, pantsR * 0.94f, pantsG * 0.94f, pantsB * 0.94f, MaterialIds.MAT_CLOTH, textures.pantsTex)
-        // Left Hardshell Tactical Kneepad
+        // Left Hardshell Tactical Kneepad + Elastic Retention Straps
         drawChild(rootMat, meshes.beveledBox, kneeL[0], kneeL[1], kneeL[2] + 0.068f, 0.098f, 0.115f, 0.048f, rotX = 6f, rotY = bootYawL * 0.5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
         if (spec.ultraDetail) {
+            drawChild(rootMat, meshes.cylinder, kneeL[0], kneeL[1] + 0.025f, kneeL[2], 0.158f, 0.020f, 0.162f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.cylinder, kneeL[0], kneeL[1] - 0.032f, kneeL[2], 0.150f, 0.020f, 0.156f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
             // Left Cargo Pocket on Outer Thigh
             val pocketX = (hipLX + kneeL[0]) * 0.5f - 0.082f
             val pocketY = (hipLY + kneeL[1]) * 0.5f - 0.02f
@@ -337,6 +341,8 @@ class SoldierRenderer(
         drawBone(rootMat, meshes.calf, kneeR[0], kneeR[1], kneeR[2], ankleRX, ankleRY, ankleRZ, 0.145f, 0.155f, pantsR * 0.94f, pantsG * 0.94f, pantsB * 0.94f, MaterialIds.MAT_CLOTH, textures.pantsTex)
         drawChild(rootMat, meshes.beveledBox, kneeR[0], kneeR[1], kneeR[2] + 0.068f, 0.098f, 0.115f, 0.048f, rotX = 6f, rotY = bootYawR * 0.5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
         if (spec.ultraDetail) {
+            drawChild(rootMat, meshes.cylinder, kneeR[0], kneeR[1] + 0.025f, kneeR[2], 0.158f, 0.020f, 0.162f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.cylinder, kneeR[0], kneeR[1] - 0.032f, kneeR[2], 0.150f, 0.020f, 0.156f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
             val hMidX = (hipRX + kneeR[0]) * 0.5f
             val hMidY = (hipRY + kneeR[1]) * 0.5f
             val hMidZ = (hipRZ + kneeR[2]) * 0.5f
@@ -468,6 +474,9 @@ class SoldierRenderer(
             drawChild(torsoMat, meshes.beveledBox, 0f, 0.21f + breathe, packZ - 0.072f * packScale, 0.23f * packScale, 0.14f * packScale, 0.068f * packScale, r = pr * 0.78f, g = pg * 0.78f, b = pb * 0.78f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
             drawChild(torsoMat, meshes.beveledBox, -0.072f * packScale, 0.32f + breathe, packZ - 0.078f * packScale, 0.030f, 0.30f * packScale, 0.020f, r = 0.12f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_GUNMETAL)
             drawChild(torsoMat, meshes.beveledBox, 0.072f * packScale, 0.32f + breathe, packZ - 0.078f * packScale, 0.030f, 0.30f * packScale, 0.020f, r = 0.12f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_GUNMETAL)
+            // Routed Hydration Pack Tube arching over right shoulder strap
+            drawChild(torsoMat, meshes.cylinder, 0.142f, 0.520f + breathe, -0.02f, 0.018f, 0.22f, 0.018f, rotX = 82f, r = 0.18f, g = 0.20f, b = 0.17f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(torsoMat, meshes.cylinder, 0.142f, 0.435f + breathe, 0.125f, 0.017f, 0.16f, 0.017f, rotX = 12f, r = 0.18f, g = 0.20f, b = 0.17f, matId = MaterialIds.MAT_CLOTH)
         }
 
         // Slung Secondary Kar98k Sniper Rifle angled diagonally across the backpack!
@@ -603,7 +612,7 @@ class SoldierRenderer(
                 val aimLift = if (spec.isAiming || spec.isShooting) 0.055f else 0f
                 Matrix.translateM(localMat, 0, 0.135f, 0.305f + breathe + aimLift, 0.315f + recoilKick)
                 Matrix.rotateM(localMat, 0, if (spec.isAiming) 6f else -14f, 0f, 1f, 0f)
-                Matrix.rotateM(localMat, 0, if (spec.isAiming) -2f else 6f, 1f, 0f, 0f)
+                Matrix.rotateM(localMat, 0, (if (spec.isAiming) -2f else 6f) - spec.aimPitchDeg * 0.65f, 1f, 0f, 0f)
             }
             // Transform exact weapon grip anchors into Torso Local Space for 100% locked IK!
             // Pistol grip local = (0, -0.075, -0.095), Foregrip/Handguard local = (0, -0.035, +0.235)
@@ -630,27 +639,31 @@ class SoldierRenderer(
         solveTwoBoneIK(shRX, shRY, shRZ, handRX, handRY, handRZ, 0.46f, 0.16f, -0.18f, upperArmLen, forearmLen, elbowR)
         solveTwoBoneIK(shLX, shLY, shLZ, handLX, handLY, handLZ, -0.44f, 0.12f, 0.04f, upperArmLen, forearmLen, elbowL)
 
-        // Rounded Deltoid Caps (White Shirt Sleeves)
+        // Rounded Deltoid Caps + Tactical Sleeve Insignia Patch
         drawChild(torsoMat, meshes.sphere, shRX, shRY, shRZ, 0.145f, 0.145f, 0.145f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
         drawChild(torsoMat, meshes.sphere, shLX, shLY, shLZ, 0.145f, 0.145f, 0.145f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
+        if (spec.ultraDetail) {
+            drawChild(torsoMat, meshes.beveledBox, shLX - 0.072f, shLY - 0.028f, shLZ, 0.014f, 0.056f, 0.072f, rotZ = 10f, r = tie[0] * 0.85f, g = tie[1] * 0.85f, b = tie[2] * 0.85f, matId = MaterialIds.MAT_CLOTH)
+        }
 
         // Right Arm: Rolled Shirt Upper Sleeve -> Muscular Tanned Forearm -> Tactical Gloved Hand
         drawBone(torsoMat, meshes.upperArm, shRX, shRY, shRZ, elbowR[0], elbowR[1], elbowR[2], 0.120f, 0.120f, shirt[0], shirt[1], shirt[2], MaterialIds.MAT_CLOTH, textures.shirtTex)
         if (spec.ultraDetail) {
-            drawChild(torsoMat, meshes.sphere, elbowR[0], elbowR[1], elbowR[2], 0.105f, 0.105f, 0.105f, r = shirt[0] * 0.90f, g = shirt[1] * 0.90f, b = shirt[2] * 0.90f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex) // Rolled sleeve cuff
+            drawChild(torsoMat, meshes.sphere, elbowR[0], elbowR[1], elbowR[2], 0.105f, 0.105f, 0.105f, r = shirt[0] * 0.90f, g = shirt[1] * 0.90f, b = shirt[2] * 0.90f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
         }
         drawBone(torsoMat, meshes.forearm, elbowR[0], elbowR[1], elbowR[2], handRX, handRY, handRZ, 0.095f, 0.095f, skinR, skinG, skinB, MaterialIds.MAT_SKIN)
         drawChild(torsoMat, meshes.beveledBox, handRX, handRY, handRZ, 0.068f, 0.076f, 0.088f, r = gloveR, g = gloveG, b = gloveB, matId = MaterialIds.MAT_CLOTH)
 
-        // Left Arm: Rolled Shirt Upper Sleeve -> Muscular Forearm + Tactical Wristwatch -> Gloved Hand
+        // Left Arm: Rolled Shirt Upper Sleeve -> Muscular Forearm + Tactical Wrist GPS Unit -> Gloved Hand
         drawBone(torsoMat, meshes.upperArm, shLX, shLY, shLZ, elbowL[0], elbowL[1], elbowL[2], 0.120f, 0.120f, shirt[0], shirt[1], shirt[2], MaterialIds.MAT_CLOTH, textures.shirtTex)
         if (spec.ultraDetail) {
             drawChild(torsoMat, meshes.sphere, elbowL[0], elbowL[1], elbowL[2], 0.105f, 0.105f, 0.105f, r = shirt[0] * 0.90f, g = shirt[1] * 0.90f, b = shirt[2] * 0.90f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
-            // Tactical Black Wristwatch near left wrist
-            val wx = elbowL[0] * 0.22f + handLX * 0.78f
-            val wy = elbowL[1] * 0.22f + handLY * 0.78f
-            val wz = elbowL[2] * 0.22f + handLZ * 0.78f
-            drawChild(torsoMat, meshes.sphere, wx, wy, wz, 0.082f, 0.074f, 0.082f, r = 0.11f, g = 0.12f, b = 0.14f, matId = MaterialIds.MAT_GUNMETAL)
+            // Spec-Ops Forearm Wrist-Mounted Tactical GPS Computer with Cyan Screen
+            val wx = elbowL[0] * 0.24f + handLX * 0.76f
+            val wy = elbowL[1] * 0.24f + handLY * 0.76f
+            val wz = elbowL[2] * 0.24f + handLZ * 0.76f
+            drawChild(torsoMat, meshes.beveledBox, wx, wy, wz, 0.086f, 0.072f, 0.096f, r = 0.12f, g = 0.13f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(torsoMat, meshes.beveledBox, wx - 0.008f, wy + 0.032f, wz + 0.005f, 0.056f, 0.016f, 0.064f, r = 0.08f, g = 0.72f, b = 0.88f, matId = MaterialIds.MAT_VISOR_GLASS)
         }
         drawBone(torsoMat, meshes.forearm, elbowL[0], elbowL[1], elbowL[2], handLX, handLY, handLZ, 0.095f, 0.095f, skinR, skinG, skinB, MaterialIds.MAT_SKIN)
         drawChild(torsoMat, meshes.beveledBox, handLX, handLY, handLZ, 0.070f, 0.074f, 0.088f, r = gloveR, g = gloveG, b = gloveB, matId = MaterialIds.MAT_CLOTH)
@@ -739,13 +752,33 @@ class SoldierRenderer(
             }
         }
 
-        // Top Rail Optic: 4x ACOG / 8x Sniper Scope with Glossy Reflective Glass Objective Lens
+        // Top Rail Optic: Variable 2x/4x/8x Tactical Scope with Cantilever Rings, Elevation/Windage Turrets & Coated Glass
         if (hasScope || isKar98k) {
-            val scopeLen = if (isKar98k) 0.34f else 0.22f
-            drawChild(parentMat, meshes.cylinder, 0f, 0.094f, 0.01f, 0.054f, scopeLen, 0.054f, 90f, 0f, 0f, darkSteel[0], darkSteel[1], darkSteel[2], MaterialIds.MAT_GUNMETAL, textures.metalWearTex)
-            drawChild(parentMat, meshes.cylinder, 0f, 0.094f, 0.01f + scopeLen * 0.50f, 0.048f, 0.016f, 0.048f, 90f, 0f, 0f, 0.10f, 0.36f, 0.52f, MaterialIds.MAT_VISOR_GLASS, 0)
+            val scopeLen = if (isKar98k) 0.36f else 0.24f
+            // Main optical tube + widened front objective bell
+            drawChild(parentMat, meshes.cylinder, 0f, 0.098f, 0.01f, 0.052f, scopeLen, 0.052f, 90f, 0f, 0f, darkSteel[0], darkSteel[1], darkSteel[2], MaterialIds.MAT_GUNMETAL, textures.metalWearTex)
+            drawChild(parentMat, meshes.cylinder, 0f, 0.098f, 0.01f + scopeLen * 0.36f, 0.068f, scopeLen * 0.30f, 0.068f, 90f, 0f, 0f, darkSteel[0], darkSteel[1], darkSteel[2], MaterialIds.MAT_GUNMETAL, textures.metalWearTex)
+            // Coated Sapphire-Cyan Objective Lens
+            drawChild(parentMat, meshes.cylinder, 0f, 0.098f, 0.01f + scopeLen * 0.51f, 0.060f, 0.016f, 0.060f, 90f, 0f, 0f, 0.08f, 0.42f, 0.58f, MaterialIds.MAT_VISOR_GLASS, 0)
+            if (ultraDetail) {
+                // Dual Picatinny Cantilever Mount Rings + Elevation & Windage Zeroing Turrets
+                drawChild(parentMat, meshes.beveledBox, 0f, 0.072f, -0.04f, 0.058f, 0.036f, 0.028f, 0f, 0f, 0f, 0.16f, 0.18f, 0.20f, MaterialIds.MAT_GUNMETAL, 0)
+                drawChild(parentMat, meshes.beveledBox, 0f, 0.072f, 0.06f, 0.058f, 0.036f, 0.028f, 0f, 0f, 0f, 0.16f, 0.18f, 0.20f, MaterialIds.MAT_GUNMETAL, 0)
+                drawChild(parentMat, meshes.cylinder, 0f, 0.132f, 0.01f, 0.024f, 0.026f, 0.024f, 0f, 0f, 0f, 0.22f, 0.24f, 0.26f, MaterialIds.MAT_GUNMETAL, 0)
+                drawChild(parentMat, meshes.cylinder, 0.034f, 0.098f, 0.01f, 0.022f, 0.022f, 0.022f, 0f, 0f, 90f, 0.22f, 0.24f, 0.26f, MaterialIds.MAT_GUNMETAL, 0)
+            }
         } else if (ultraDetail) {
             drawChild(parentMat, meshes.beveledBox, 0f, 0.086f, 0.02f, 0.048f, 0.048f, 0.082f, 0f, 0f, 0f, darkSteel[0], darkSteel[1], darkSteel[2], MaterialIds.MAT_GUNMETAL, 0)
+        }
+
+        // Rail-Mounted PEQ-15 Tactical Laser Module & Folded Bipod on Long Rifles
+        if (ultraDetail && barrelLen > 0.45f) {
+            drawChild(parentMat, meshes.beveledBox, 0.036f, 0.048f, 0.28f, 0.032f, 0.026f, 0.088f, 0f, 0f, 0f, 0.34f, 0.31f, 0.24f, MaterialIds.MAT_GUNMETAL, textures.metalWearTex)
+            drawChild(parentMat, meshes.sphere, 0.036f, 0.048f, 0.326f, 0.012f, 0.012f, 0.012f, 0f, 0f, 0f, 0.92f, 0.16f, 0.20f, MaterialIds.MAT_VISOR_GLASS, 0)
+            if (isKar98k || wc == WeaponClass.LMG) {
+                drawChild(parentMat, meshes.cylinder, -0.028f, -0.036f, 0.40f, 0.014f, 0.16f, 0.014f, 90f, 0f, 0f, darkSteel[0], darkSteel[1], darkSteel[2], MaterialIds.MAT_GUNMETAL, 0)
+                drawChild(parentMat, meshes.cylinder, 0.028f, -0.036f, 0.40f, 0.014f, 0.16f, 0.014f, 90f, 0f, 0f, darkSteel[0], darkSteel[1], darkSteel[2], MaterialIds.MAT_GUNMETAL, 0)
+            }
         }
 
         // Cylindrical Tactical Suppressor

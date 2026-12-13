@@ -20,8 +20,12 @@ class InputState {
     // Continuous holds
     @Volatile var fireHeld: Boolean = false
     @Volatile var aimHeld: Boolean = false
+    @Volatile var holdBreathHeld: Boolean = false
     @Volatile var sprintHeld: Boolean = false
     @Volatile var sprintLocked: Boolean = false
+
+    // Tactical optic zoom tier (1 = 1x Holo, 2 = 2x, 4 = 4x, 8 = 8x)
+    @Volatile var preferredScopeTier: Int = 2
 
     // Keyboard state
     @Volatile var keyW: Boolean = false
@@ -72,7 +76,7 @@ class InputState {
 
     fun clearAll() {
         moveX = 0f; moveY = 0f
-        fireHeld = false; aimHeld = false; sprintHeld = false; sprintLocked = false
+        fireHeld = false; aimHeld = false; holdBreathHeld = false; sprintHeld = false; sprintLocked = false
         keyW = false; keyS = false; keyA = false; keyD = false
         synchronized(lookLock) { accumYaw = 0f; accumPitch = 0f }
     }

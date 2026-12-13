@@ -248,18 +248,26 @@ data class AirdropCrate(
 // OBJECT POOLS — Zero-GC Projectiles, Tracers, Particles & Damage Numbers
 // ============================================================================
 
-enum class ProjectileKind { ROCKET, CROSSBOW_BOLT, FRAG, SMOKE, FLASH }
+enum class ProjectileKind { BULLET, ROCKET, CROSSBOW_BOLT, FRAG, SMOKE, FLASH }
 
 class PooledProjectile {
     var active = false
-    var kind = ProjectileKind.ROCKET
+    var kind = ProjectileKind.BULLET
     var ownerId = -1
     var x = 0f; var y = 0f; var z = 0f
+    var prevX = 0f; var prevY = 0f; var prevZ = 0f
     var vx = 0f; var vy = 0f; var vz = 0f
+    var gravity = 9.81f
+    var drag = 0.05f
     var damage = 0f
+    var headshotMult = 1.85f
     var radius = 0f
+    var maxRange = 300f
+    var distanceTraveled = 0f
     var life = 0f
     var weaponId = ""
+    var weaponLabel = ""
+    var trailR = 1f; var trailG = 0.85f; var trailB = 0.4f
 }
 
 class PooledTracer {
@@ -301,9 +309,9 @@ class SmokeCloud {
 }
 
 class CombatPools {
-    val projectiles = Array(48) { PooledProjectile() }
-    val tracers = Array(80) { PooledTracer() }
-    val particles = Array(320) { PooledParticle() }
+    val projectiles = Array(180) { PooledProjectile() }
+    val tracers = Array(140) { PooledTracer() }
+    val particles = Array(360) { PooledParticle() }
     val damageNumbers = Array(40) { PooledDamageNumber() }
     val smokeClouds = Array(8) { SmokeCloud() }
 
@@ -317,22 +325,37 @@ class CombatPools {
         kind: ProjectileKind, ownerId: Int,
         x: Float, y: Float, z: Float,
         vx: Float, vy: Float, vz: Float,
-        damage: Float, radius: Float, life: Float, weaponId: String
+        damage: Float, radius: Float, life: Float, weaponId: String,
+        weaponLabel: String = weaponId,
+        gravity: Float = 18f,
+        drag: Float = 0.04f,
+        headshotMult: Float = 1.85f,
+        maxRange: Float = 320f,
+        trailRgb: FloatArray? = null
     ) {
         val p = projectiles[projCursor++ % projectiles.size]
         p.active = true; p.kind = kind; p.ownerId = ownerId
         p.x = x; p.y = y; p.z = z
+        p.prevX = x; p.prevY = y; p.prevZ = z
         p.vx = vx; p.vy = vy; p.vz = vz
-        p.damage = damage; p.radius = radius; p.life = life; p.weaponId = weaponId
+        p.gravity = gravity; p.drag = drag
+        p.damage = damage; p.headshotMult = headshotMult
+        p.radius = radius; p.maxRange = maxRange; p.distanceTraveled = 0f
+        p.life = life; p.weaponId = weaponId; p.weaponLabel = weaponLabel
+        if (trailRgb != null && trailRgb.size >= 3) {
+            p.trailR = trailRgb[0]; p.trailG = trailRgb[1]; p.trailB = trailRgb[2]
+        } else {
+            p.trailR = 1.0f; p.trailG = 0.84f; p.trailB = 0.42f
+        }
     }
 
-    fun spawnTracer(x1: Float, y1: Float, z1: Float, x2: Float, y2: Float, z2: Float, rgb: FloatArray) {
+    fun spawnTracer(x1: Float, y1: Float, z1: Float, x2: Float, y2: Float, z2: Float, rgb: FloatArray, duration: Float = 0.085f) {
         val t = tracers[tracerCursor++ % tracers.size]
         t.active = true
         t.x1 = x1; t.y1 = y1; t.z1 = z1
         t.x2 = x2; t.y2 = y2; t.z2 = z2
         t.r = rgb[0]; t.g = rgb[1]; t.b = rgb[2]
-        t.life = 0.11f; t.maxLife = 0.11f
+        t.life = duration; t.maxLife = duration
     }
 
     fun spawnParticle(
