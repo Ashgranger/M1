@@ -45,6 +45,12 @@ class SoldierTextures {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS)
+            if (ext != null && ext.contains("GL_EXT_texture_filter_anisotropic")) {
+                val maxA = FloatArray(1)
+                GLES30.glGetFloatv(0x84FF, maxA, 0)
+                GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, 0x84FE, maxA[0].coerceIn(1f, 8f))
+            }
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
             GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)

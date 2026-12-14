@@ -44,6 +44,18 @@ data class InstancedProp(
     val b: Float
 )
 
+data class PitchedRoofSpec(
+    val cx: Float,
+    val baseY: Float,
+    val cz: Float,
+    val w: Float,
+    val h: Float,
+    val d: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float
+)
+
 class GameWorld(val seed: Int) {
     val roadNetwork = RoadNetwork()
     val terrain = TerrainGenerator(seed, roadNetwork)
@@ -51,6 +63,7 @@ class GameWorld(val seed: Int) {
 
     val pois = ArrayList<PointOfInterest>(9)
     val buildingFootprints = ArrayList<CityBlockFootprint>(64)
+    val pitchedRoofs = ArrayList<PitchedRoofSpec>(48)
     val streetLamps = ArrayList<FloatArray>(48) // x, y, z
     val treeTrunks = ArrayList<InstancedProp>(600)
     val treeCanopies = ArrayList<InstancedProp>(600)
@@ -123,7 +136,11 @@ class GameWorld(val seed: Int) {
                     terrain.getBiome(bx, bz) == Biome.FOREST || terrain.getBiome(bx, bz) == Biome.SWAMP -> MaterialIds.MAT_BRICK_WALL
                     else -> MaterialIds.MAT_CONCRETE
                 }
-                buildEnterableBuilding(bx, by, bz, w, d, 4.5f, floors, wallRgb, poi.highTierLoot, isDowntown = false, wallMaterialId = wallMat, rng = rng)
+                val usePitchedRoof = !isMilitary
+                buildEnterableBuilding(
+                    bx, by, bz, w, d, 4.5f, floors, wallRgb, poi.highTierLoot,
+                    isDowntown = false, wallMaterialId = wallMat, addPitchedRoof = usePitchedRoof, rng = rng
+                )
                 navWaypoints.add(floatArrayOf(bx, bz + d * 0.5f + 5f))
             }
 
@@ -457,6 +474,7 @@ class GameWorld(val seed: Int) {
         highTier: Boolean,
         isDowntown: Boolean,
         wallMaterialId: Int = MaterialIds.MAT_CONCRETE,
+        addPitchedRoof: Boolean = false,
         rng: Random
     ) {
         val hw = w * 0.5f
@@ -541,22 +559,36 @@ class GameWorld(val seed: Int) {
             curFloorY = nextTop
         }
 
-        // Rooftop sniper parapet cover (all 4 edges), GTA/PUBG HVAC units, comms mast & roof loot
-        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd, cx + hw, curFloorY + 1.08f, cz - hd + 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
-        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz + hd - 0.45f, cx + hw, curFloorY + 1.08f, cz + hd, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
-        spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd + 0.45f, cx - hw + 0.45f, curFloorY + 1.08f, cz + hd - 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
-        if (isDowntown) {
-            val hvacRgb = floatArrayOf(0.42f, 0.45f, 0.48f)
-            val darkSteel = floatArrayOf(0.24f, 0.26f, 0.29f)
-            // Twin commercial HVAC rooftop chiller units + stairwell bulkhead
-            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw * 0.58f, curFloorY, cz - hd * 0.52f, cx - hw * 0.58f + 3.0f, curFloorY + 1.65f, cz - hd * 0.52f + 2.3f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
-            spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.22f, curFloorY, cz - hd * 0.50f, cx + hw * 0.22f + 2.2f, curFloorY + 1.35f, cz - hd * 0.50f + 1.9f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
-            // Tall rooftop steel radio antenna / lightning spire on taller towers
-            if (floors >= 2) {
-                spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.62f, curFloorY, cz + hd * 0.55f, cx + hw * 0.62f + 0.28f, curFloorY + 5.8f, cz + hd * 0.55f + 0.28f, ColliderKind.BUILDING_WALL, darkSteel, materialId = MaterialIds.MAT_GUNMETAL))
+        // Rooftop: gabled pitched shingle roof for outskirts houses/barns, or sniper parapet + HVAC + antenna for Downtown & Military
+        if (addPitchedRoof) {
+            val biome = terrain.getBiome(cx, cz)
+            val roofH = if (w > 16f) 3.4f else 2.55f
+            val (rr, rg, rb) = when {
+                wallMaterialId == MaterialIds.MAT_WOOD_CRATE -> Triple(0.26f, 0.24f, 0.23f) // Weathered barn slate/tin
+                biome == Biome.DESERT -> Triple(0.56f, 0.30f, 0.21f) // Terracotta clay tile
+                biome == Biome.SNOW -> Triple(0.32f, 0.36f, 0.40f) // Alpine dark slate
+                else -> Triple(0.36f, 0.26f, 0.22f) // Rustic weathered brown-charcoal shingle
             }
+            pitchedRoofs.add(PitchedRoofSpec(cx, curFloorY - 0.04f, cz, w + 1.15f, roofH, d + 1.15f, rr, rg, rb))
+            // Keep extra loot inside the house so it is always reachable
+            spawnRandomLoot(cx, groundTop + 0.35f, cz, highTier, rng)
+        } else {
+            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd, cx + hw, curFloorY + 1.08f, cz - hd + 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
+            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz + hd - 0.45f, cx + hw, curFloorY + 1.08f, cz + hd, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
+            spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd + 0.45f, cx - hw + 0.45f, curFloorY + 1.08f, cz + hd - 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
+            if (isDowntown) {
+                val hvacRgb = floatArrayOf(0.42f, 0.45f, 0.48f)
+                val darkSteel = floatArrayOf(0.24f, 0.26f, 0.29f)
+                // Twin commercial HVAC rooftop chiller units + stairwell bulkhead
+                spatialGrid.add(WorldAabb(nextColliderId++, cx - hw * 0.58f, curFloorY, cz - hd * 0.52f, cx - hw * 0.58f + 3.0f, curFloorY + 1.65f, cz - hd * 0.52f + 2.3f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+                spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.22f, curFloorY, cz - hd * 0.50f, cx + hw * 0.22f + 2.2f, curFloorY + 1.35f, cz - hd * 0.50f + 1.9f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+                // Tall rooftop steel radio antenna / lightning spire on taller towers
+                if (floors >= 2) {
+                    spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.62f, curFloorY, cz + hd * 0.55f, cx + hw * 0.62f + 0.28f, curFloorY + 5.8f, cz + hd * 0.55f + 0.28f, ColliderKind.BUILDING_WALL, darkSteel, materialId = MaterialIds.MAT_GUNMETAL))
+                }
+            }
+            spawnRandomLoot(cx, curFloorY + 0.35f, cz, highTier, rng)
         }
-        spawnRandomLoot(cx, curFloorY + 0.35f, cz, highTier, rng)
 
         if (rng.nextFloat() < 0.6f) {
             addCrate(cx + hw * 0.42f, groundTop, cz - hd * 0.42f)

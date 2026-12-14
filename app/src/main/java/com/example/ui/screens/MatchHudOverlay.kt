@@ -257,13 +257,13 @@ fun MatchHudOverlay(
                     Icon(Icons.Default.Pause, contentDescription = "Pause", tint = TextPrimary)
                 }
                 if (settings.showFps) {
-                    HudChip("${hud.fps} FPS", NeonCyan)
+                    HudChip("${hud.fps} FPS", Color(0xFFE2E8F0))
                 }
                 if (hud.timeOfDay.isNight) {
                     IconButton(
                         onClick = { engine.input.flashlightPressed.set(true) },
-                        modifier = Modifier.size(44.dp).background(
-                            if (hud.flashlightOn) LegendaryAmber.copy(alpha = 0.35f) else SlateArmor.copy(alpha = 0.72f),
+                        modifier = Modifier.size(48.dp).background(
+                            if (hud.flashlightOn) LegendaryAmber.copy(alpha = 0.30f) else Color(0x880B1016),
                             CircleShape
                         )
                     ) {
@@ -274,13 +274,13 @@ fun MatchHudOverlay(
                     HudChip("CONCEALED", BioEmerald)
                 }
                 if (hud.speedBoostActive) {
-                    HudChip("VOLT BOOST", LegendaryAmber)
+                    HudChip("ADRENALINE", LegendaryAmber)
                 }
                 val weatherAccent = when {
-                    hud.rainIntensity > 0.25f -> NeonCyan
-                    hud.fogDensity > 0.28f -> Color(0xFF94A3B8)
+                    hud.rainIntensity > 0.25f -> Color(0xFF93C5FD)
+                    hud.fogDensity > 0.28f -> Color(0xFFCBD5E1)
                     hud.windSpeedKmh >= 20 -> LegendaryAmber
-                    else -> TextSecondary
+                    else -> Color(0xFFD6DCE5)
                 }
                 HudChip(
                     text = "${hud.weatherLabel} · ${hud.windSpeedKmh} KM/H",
@@ -297,11 +297,11 @@ fun MatchHudOverlay(
             ) {
                 CompassStrip(hud)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HudChip("ALIVE ${hud.playersAlive}", NeonCyan)
-                    HudChip("KILLS ${hud.kills}", PlasmaMagenta)
+                    HudChip("ALIVE ${hud.playersAlive}", Color(0xFFF8FAFC))
+                    HudChip("KILLS ${hud.kills}", LegendaryAmber)
                     HudChip(
                         text = "ZONE ${hud.stormStage} ${if (hud.stormShrinking) "SHRINK" else "WAIT"} ${hud.stormTimerSec}s",
-                        accent = if (hud.inStorm || hud.stormShrinking) StormViolet else TextPrimary
+                        accent = if (hud.inStorm || hud.stormShrinking) Color(0xFF60A5FA) else Color(0xFFE2E8F0)
                     )
                 }
                 hud.killStreakText?.let { streak ->
@@ -430,46 +430,46 @@ fun MatchHudOverlay(
                         HudChip("JEEP ${hud.vehicleSpeedKmh} KM/H · HP ${hud.vehicleHp.toInt()}/${hud.vehicleMaxHp.toInt()}", LegendaryAmber)
                     }
 
-                    // Shield, HP & Stamina Bars
+                    // Shield, HP & Stamina Bars (clean tactical frosted glass)
                     Surface(
-                        color = VoidObsidian.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, SlateBorder),
-                        modifier = Modifier.width(260.dp)
+                        color = Color(0x960A0F14),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.width(264.dp)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("SHD ${hud.shield.toInt()}", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-                                Text("HP ${hud.hp.toInt()}", style = MaterialTheme.typography.labelSmall, color = if (hud.hp < 35f) CrimsonDanger else BioEmerald)
+                                Text("ARMOR ${hud.shield.toInt()}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF93C5FD))
+                                Text("HP ${hud.hp.toInt()}", style = MaterialTheme.typography.labelSmall, color = if (hud.hp < 35f) CrimsonDanger else Color(0xFFF8FAFC))
                                 Text("V${hud.armorLevel} H${hud.helmetLevel} B${hud.backpackLevel}", style = MaterialTheme.typography.labelSmall, color = LegendaryAmber)
                             }
                             LinearProgressIndicator(
                                 progress = { hud.shield / WorldConfig.MAX_SHIELD },
-                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                                color = NeonCyan, trackColor = SlateBorder
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                color = Color(0xFF60A5FA), trackColor = Color.White.copy(alpha = 0.12f)
                             )
                             LinearProgressIndicator(
                                 progress = { hud.hp / WorldConfig.MAX_HP },
-                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(3.dp)),
-                                color = if (hud.hp < 35f) CrimsonDanger else BioEmerald, trackColor = SlateBorder
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(2.dp)),
+                                color = if (hud.hp < 35f) CrimsonDanger else Color(0xFFE5E7EB), trackColor = Color.White.copy(alpha = 0.14f)
                             )
                             LinearProgressIndicator(
                                 progress = { hud.stamina / WorldConfig.MAX_STAMINA },
-                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                                color = LegendaryAmber, trackColor = SlateBorder
+                                modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(2.dp)),
+                                color = LegendaryAmber, trackColor = Color.White.copy(alpha = 0.10f)
                             )
                         }
                     }
 
-                    // 5 Weapon Slots
+                    // 5 Weapon Slots (sleek tactical dark glass)
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         hud.slots.forEach { slot ->
                             val selected = slot.slotIndex == hud.activeSlot
-                            val borderCol = if (selected) NeonCyan else (slot.rarity?.color ?: SlateBorder)
+                            val borderCol = if (selected) LegendaryAmber else Color.White.copy(alpha = 0.18f)
                             Surface(
-                                color = if (selected) SlateArmor.copy(alpha = 0.92f) else VoidObsidian.copy(alpha = 0.68f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(if (selected) 2.dp else 1.dp, borderCol),
+                                color = if (selected) Color(0xC2141C24) else Color(0x8A0A0F14),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(if (selected) 1.5.dp else 0.8.dp, borderCol),
                                 modifier = Modifier
                                     .width(66.dp)
                                     .height(48.dp)
@@ -483,11 +483,11 @@ fun MatchHudOverlay(
                                     Text(
                                         text = slot.weaponClass?.displayName?.split(" ")?.lastOrNull() ?: "${slot.slotIndex + 1}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = slot.rarity?.color ?: TextSecondary,
+                                        color = if (selected) Color.White else (slot.rarity?.color ?: TextSecondary),
                                         maxLines = 1
                                     )
                                     if (slot.weaponClass != null) {
-                                        Text("${slot.magAmmo}/${slot.reserveAmmo}", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontSize = 9.sp)
+                                        Text("${slot.magAmmo}/${slot.reserveAmmo}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6DCE5), fontSize = 9.sp)
                                     }
                                 }
                             }
@@ -511,9 +511,12 @@ fun MatchHudOverlay(
                 val szDp = (54f * lay.scale).dp.coerceAtLeast(48.dp)
                 val szPx = with(density) { szDp.toPx() }
                 Surface(
-                    color = if (active) accent.copy(alpha = 0.50f) else VoidObsidian.copy(alpha = 0.54f),
+                    color = if (active) accent.copy(alpha = 0.42f) else Color(0x780A0F14),
                     shape = CircleShape,
-                    border = BorderStroke(if (key == "fire") 2.5.dp else 1.8.dp, accent.copy(alpha = if (active) 1f else 0.85f)),
+                    border = BorderStroke(
+                        if (key == "fire") 1.8.dp else 1.1.dp,
+                        if (active) accent.copy(alpha = 0.95f) else accent.copy(alpha = 0.52f)
+                    ),
                     modifier = Modifier
                         .offset { IntOffset((lay.xFrac * wPx - szPx * 0.5f).roundToInt(), (lay.yFrac * hPx - szPx * 0.5f).roundToInt()) }
                         .size(szDp)
@@ -550,34 +553,34 @@ fun MatchHudOverlay(
                         )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFF8FAFC), fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             // FIRE supports hold + simultaneous thumb-drag aiming (pro mobile shooter standard!)
-            placedBtn("fire", "FIRE", PlasmaMagenta, active = engine.input.fireHeld, holdMode = true, dragToLook = true, onHold = { engine.input.fireHeld = it })
+            placedBtn("fire", "FIRE", Color(0xFFEF4444), active = engine.input.fireHeld, holdMode = true, dragToLook = true, onHold = { engine.input.fireHeld = it })
             // ADS / Scope toggles smoothly with a single tap so 2-thumb players can scope + aim + shoot effortlessly
             val aimBtnLabel = if (hud.scopeMode != ScopeMode.NONE) {
                 hud.scopeMode.label
             } else {
                 "${hud.selectedScopeTier.coerceAtMost(hud.maxScopeTier)}X"
             }
-            placedBtn("aim", aimBtnLabel, NeonCyan, active = hud.scopeMode != ScopeMode.NONE) {
+            placedBtn("aim", aimBtnLabel, LegendaryAmber, active = hud.scopeMode != ScopeMode.NONE) {
                 engine.input.aimHeld = !engine.input.aimHeld
                 if (!engine.input.aimHeld) {
                     engine.input.holdBreathHeld = false
                 }
             }
-            placedBtn("jump", "JUMP", NeonCyan) { engine.input.jumpPressed.set(true) }
-            placedBtn("crouch", if (hud.isCrouching) "STAND" else "CROUCH", TextSecondary, active = hud.isCrouching) { engine.input.crouchPressed.set(true) }
+            placedBtn("jump", "JUMP", Color(0xFFE2E8F0)) { engine.input.jumpPressed.set(true) }
+            placedBtn("crouch", if (hud.isCrouching) "STAND" else "CROUCH", Color(0xFFCBD5E1), active = hud.isCrouching) { engine.input.crouchPressed.set(true) }
             placedBtn("reload", if (hud.reloading) "..." else "RLD", LegendaryAmber) { engine.input.reloadPressed.set(true) }
             if (hud.interactPrompt != null) {
                 placedBtn("pickup", "LOOT", LegendaryAmber, active = true) { engine.input.pickupPressed.set(true) }
             }
-            placedBtn("grenade", "${hud.selectedGrenade.name.take(3)} ${hud.grenadeCount}", PlasmaMagenta) { engine.input.grenadePressed.set(true) }
+            placedBtn("grenade", "${hud.selectedGrenade.name.take(3)} ${hud.grenadeCount}", Color(0xFFF59E0B)) { engine.input.grenadePressed.set(true) }
             placedBtn("heal", "MED ${hud.availableHealCount}", BioEmerald) { engine.input.healPressed.set(true) }
-            placedBtn("sprint", "RUN", NeonCyan, active = engine.input.sprintLocked) {
+            placedBtn("sprint", "RUN", Color(0xFFE2E8F0), active = engine.input.sprintLocked) {
                 engine.input.sprintLocked = !engine.input.sprintLocked
             }
             if (hud.canEnterVehicle || hud.inVehicle) {
@@ -1149,11 +1152,15 @@ private fun CompassStrip(hud: MatchHudState) {
         "  |  PIN ${pinDeg}° (${distM}m)"
     } else ""
 
-    Surface(color = VoidObsidian.copy(alpha = 0.78f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, SlateBorder)) {
+    Surface(
+        color = Color(0x880A0F14),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f))
+    ) {
         Text(
             text = "◄ ${hud.gridSquare} · $cardinal %03d°$pinInfo ►".format(deg),
             style = MaterialTheme.typography.labelMedium,
-            color = if (pinInfo.isNotEmpty()) LegendaryAmber else TextPrimary,
+            color = if (pinInfo.isNotEmpty()) LegendaryAmber else Color(0xFFF1F5F9),
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
         )
     }
@@ -1434,9 +1441,9 @@ private fun FullTacticalMapModal(
 @Composable
 private fun HudChip(text: String, accent: Color, modifier: Modifier = Modifier) {
     Surface(
-        color = VoidObsidian.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        color = Color(0x8A0A0F14),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier
     ) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = accent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))

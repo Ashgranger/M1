@@ -39,11 +39,16 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
     private lateinit var bgQuadMesh: GpuMesh
 
     private val projMat = FloatArray(16)
+    private val invProjMat = FloatArray(16)
     private val viewMat = FloatArray(16)
     private val viewProjMat = FloatArray(16)
+    private val invViewProjMat = FloatArray(16)
     private val identityMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val modelMat = FloatArray(16)
     private val mvpMat = FloatArray(16)
+    private val postPipeline = PostProcessPipeline()
+    private val studioSunColor = floatArrayOf(1.18f, 1.05f, 0.90f)
+    private val studioFogColor = floatArrayOf(0.08f, 0.10f, 0.14f)
 
     private var viewportW = 1280
     private var viewportH = 720
@@ -72,6 +77,7 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         pedestalMesh = MeshFactory.createLimbCylinderMesh(48, 0.96f)
         bgQuadMesh = MeshFactory.createFullscreenQuadMesh()
         backdropTex = SoldierTextures.loadDrawableTexture(context, R.drawable.img_tactical_city_backdrop_1795254037973)
+        postPipeline.init()
         lastNs = System.nanoTime()
     }
 
@@ -79,6 +85,7 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         viewportW = width.coerceAtLeast(1)
         viewportH = height.coerceAtLeast(1)
         GLES30.glViewport(0, 0, viewportW, viewportH)
+        postPipeline.resize(viewportW, viewportH)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -109,20 +116,24 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
 
         Matrix.setLookAtM(viewMat, 0, camX, camY, camZ, 0f, lookY, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(viewProjMat, 0, projMat, 0, viewMat, 0)
+        Matrix.invertM(invProjMat, 0, projMat, 0)
+        Matrix.invertM(invViewProjMat, 0, viewProjMat, 0)
+        val hdrActive = postPipeline.isReady
+        val hdrOutputFlag = if (hdrActive) 1f else 0f
+        val hdrScaleVal = postPipeline.hdrScale
 
-        GLES30.glClearColor(0.05f, 0.07f, 0.10f, 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        postPipeline.beginOpaquePass(0.05f, 0.07f, 0.10f)
 
         // 1. Seamless Full-Screen Golden-Hour Tactical City Lobby Backdrop
-        drawFullscreenBackdrop()
+        drawFullscreenBackdrop(hdrOutputFlag, hdrScaleVal)
 
-        // 2. 3-Point Cinema Studio Lighting Pass
+        // 2. 3-Point Cinema Studio Lighting Pass (calibrated for linear-space Cook-Torrance PBR + ACES)
         val sunDir = floatArrayOf(0.54f, 0.62f, 0.56f)
         GLES30.glUseProgram(litProgram)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(litProgram, "uLightViewProj"), 1, false, identityMat, 0)
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(litProgram, "uSunDir"), 1, sunDir, 0)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uSunColor"), 1.08f, 0.96f, 0.82f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uAmbient"), 0.56f)
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uSunColor"), 1.18f, 1.05f, 0.90f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uAmbient"), 0.42f)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uFogColor"), 0.08f, 0.10f, 0.14f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFogMaxDist"), 0f)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uCamPos"), camX, camY, camZ)
@@ -130,14 +141,16 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFlashlightOn"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uShadowsEnabled"), 1f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uShadowMapActive"), 0f)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uRimColor"), 0.48f, 0.78f, 1.0f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.48f)
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uRimColor"), 0.52f, 0.80f, 1.0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.56f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseTex"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWorldTexScale"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWetness"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFogDensity"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uOvercast"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uLightningFlash"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uHdrOutput"), hdrOutputFlag)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uHdrScale"), hdrScaleVal)
 
         // 3. Grounded Tactical Tarmac Helipad Pedestal with Soft Contact Shadow
         drawPedestal(0f, -0.048f, 0f, 2.55f, 0.095f, 2.55f, 0.16f, 0.18f, 0.21f, MaterialIds.MAT_STUDIO_FLOOR)
@@ -169,9 +182,42 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
             ultraDetail = true
         )
         soldierRenderer.draw(spec, litProgram, viewProjMat)
+
+        // 5. Studio Deferred Pedestal SSR + Horizon SSAO + Volumetric Hangar Rim Haze + HDR Bloom + FXAA+ACES
+        if (hdrActive) {
+            postPipeline.runDeferredSsrSsaoAndBlitDepth(
+                projMat = projMat,
+                invProjMat = invProjMat,
+                enableSsr = true,
+                enableSsao = true,
+                ssrSteps = 16
+            )
+            postPipeline.runVolumetricBloomAndPresent(
+                invViewProjMat = invViewProjMat,
+                lightViewProjMat = identityMat,
+                shadowDepthTex = 0,
+                shadowMapActive = false,
+                camX = camX,
+                camY = camY,
+                camZ = camZ,
+                sunDir = sunDir,
+                sunColor = studioSunColor,
+                fogColor = studioFogColor,
+                time = elapsedSec,
+                overcast = 0f,
+                fogDensity = 0f,
+                lightningFlash = 0f,
+                isNight = false,
+                volSteps = 10,
+                bloomIntensity = 0.28f,
+                exposure = 1.06f,
+                vignetteStrength = 0.16f,
+                studioMode = true
+            )
+        }
     }
 
-    private fun drawFullscreenBackdrop() {
+    private fun drawFullscreenBackdrop(hdrOutputFlag: Float, hdrScaleVal: Float) {
         if (backdropTex == 0) return
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)
@@ -180,6 +226,8 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropTex)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(bgProgram, "uBgTex"), 0)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProgram, "uHdrOutput"), hdrOutputFlag)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProgram, "uHdrScale"), hdrScaleVal)
         GLES30.glBindVertexArray(bgQuadMesh.vao)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, bgQuadMesh.indexCount, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glBindVertexArray(0)

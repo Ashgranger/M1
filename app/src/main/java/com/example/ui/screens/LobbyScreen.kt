@@ -525,7 +525,7 @@ private fun LobbyCharacterMirrorStudio(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
                     setEGLContextClientVersion(3)
-                    setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                    setEGLConfigChooser(com.example.game.render.MsaaEglConfigChooser())
                     preserveEGLContextOnPause = true
                     setRenderer(studioRenderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY

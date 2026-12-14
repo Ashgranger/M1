@@ -153,62 +153,72 @@ class TerrainGenerator(
         out[2] = nz / len
     }
 
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     fun getColor(x: Float, z: Float, height: Float, ny: Float, outRgb: FloatArray) {
-        // Paved Downtown concrete plaza base & highway roadbeds
-        val (roadDist, halfW) = roadNetwork.distanceToNearestRoad(x, z)
-        if (roadDist < halfW + 1.5f && height > 0.2f) {
-            // Gritty dark weathered asphalt road surface
-            val v = valueNoise(x * 0.08f, z * 0.08f) * 0.03f
-            outRgb[0] = (0.19f + v).coerceIn(0.12f, 0.28f)
-            outRgb[1] = (0.20f + v).coerceIn(0.13f, 0.29f)
-            outRgb[2] = (0.22f + v).coerceIn(0.15f, 0.31f)
-            return
+        // Continuous smooth biome blend weights (eliminates harsh triangle sawtooth seams!)
+        val n = valueNoise(x * 0.0022f + 13.7f, z * 0.0022f - 8.4f) * 120f
+        val bx = x + n
+        val bz = z - n * 0.7f
+        val eastW = smoothstep(-95f, 95f, bx)
+        val southW = smoothstep(-95f, 95f, bz)
+
+        val wForest = (1f - eastW) * (1f - southW)
+        val wSnow = eastW * (1f - southW)
+        val wSwamp = (1f - eastW) * southW
+        val wDesert = eastW * southW
+
+        // Grounded natural Earth biome palette (deep alpine forest, warm ochre desert, crisp alpine snow, dark moss swamp)
+        var r = wForest * 0.23f + wDesert * 0.62f + wSnow * 0.80f + wSwamp * 0.22f
+        var g = wForest * 0.36f + wDesert * 0.50f + wSnow * 0.84f + wSwamp * 0.29f
+        var b = wForest * 0.16f + wDesert * 0.32f + wSnow * 0.88f + wSwamp * 0.16f
+
+        // Organic elevation variation (richer valley greens, slightly drier hilltops)
+        val hillVar = smoothstep(8f, 28f, height)
+        r = lerp(r, r * 1.08f + 0.03f, hillVar * 0.35f)
+        g = lerp(g, g * 0.98f + 0.02f, hillVar * 0.35f)
+        b = lerp(b, b * 0.94f + 0.01f, hillVar * 0.35f)
+
+        // Smooth coastal beach sand & riverbed transition
+        val sandMix = 1f - smoothstep(0.6f, 2.8f, height)
+        if (sandMix > 0.001f) {
+            r = lerp(r, 0.64f, sandMix)
+            g = lerp(g, 0.56f, sandMix)
+            b = lerp(b, 0.41f, sandMix)
         }
-        if (roadNetwork.isInsideDowntown(x, z)) {
-            // Urban sidewalk concrete & manicured city block ground
+
+        // Smooth downtown concrete plaza blend
+        val cityW = roadNetwork.downtownPadWeight(x, z)
+        if (cityW > 0.001f) {
             val v = valueNoise(x * 0.05f, z * 0.05f) * 0.04f
-            outRgb[0] = (0.44f + v).coerceIn(0.34f, 0.54f)
-            outRgb[1] = (0.45f + v).coerceIn(0.35f, 0.55f)
-            outRgb[2] = (0.46f + v).coerceIn(0.36f, 0.56f)
-            return
+            r = lerp(r, (0.42f + v).coerceIn(0.32f, 0.52f), cityW)
+            g = lerp(g, (0.43f + v).coerceIn(0.33f, 0.53f), cityW)
+            b = lerp(b, (0.44f + v).coerceIn(0.34f, 0.54f), cityW)
         }
 
-        if (height < 1.1f) {
-            // Realistic coastal beach sand & pebbles
-            outRgb[0] = 0.66f; outRgb[1] = 0.59f; outRgb[2] = 0.45f
-            return
-        }
-
-        // Grounded PUBG Erangel / GTA earthy natural biome tones
-        val biome = getBiome(x, z)
-        when (biome) {
-            Biome.FOREST -> {
-                outRgb[0] = 0.28f; outRgb[1] = 0.38f; outRgb[2] = 0.21f // Olive meadow grass
-            }
-            Biome.DESERT -> {
-                outRgb[0] = 0.64f; outRgb[1] = 0.53f; outRgb[2] = 0.36f // Miramar dusty ochre
-            }
-            Biome.SNOW -> {
-                outRgb[0] = 0.78f; outRgb[1] = 0.82f; outRgb[2] = 0.85f // Vikendi weathered snow
-            }
-            Biome.SWAMP -> {
-                outRgb[0] = 0.27f; outRgb[1] = 0.31f; outRgb[2] = 0.20f // Bog moss & mud
-            }
-            Biome.WATER -> {
-                outRgb[0] = 0.14f; outRgb[1] = 0.30f; outRgb[2] = 0.42f
-            }
+        // Smooth asphalt roadbed border blend under road mesh
+        val (roadDist, halfW) = roadNetwork.distanceToNearestRoad(x, z)
+        if (roadDist < halfW + 4.5f && height > 0.2f) {
+            val roadW = 1f - smoothstep(halfW - 0.5f, halfW + 4.5f, roadDist)
+            r = lerp(r, 0.22f, roadW)
+            g = lerp(g, 0.22f, roadW)
+            b = lerp(b, 0.21f, roadW)
         }
 
         // Steep cliff granite rock blending
-        if (ny < 0.84f) {
-            val rockMix = ((0.84f - ny) / 0.28f).coerceIn(0f, 0.88f)
-            outRgb[0] = lerp(outRgb[0], 0.38f, rockMix)
-            outRgb[1] = lerp(outRgb[1], 0.37f, rockMix)
-            outRgb[2] = lerp(outRgb[2], 0.36f, rockMix)
+        if (ny < 0.86f) {
+            val rockMix = smoothstep(0.86f, 0.56f, ny) * 0.90f
+            r = lerp(r, 0.35f, rockMix)
+            g = lerp(g, 0.34f, rockMix)
+            b = lerp(b, 0.33f, rockMix)
         }
-        val v = valueNoise(x * 0.028f, z * 0.028f) * 0.06f
-        outRgb[0] = (outRgb[0] + v).coerceIn(0.06f, 0.94f)
-        outRgb[1] = (outRgb[1] + v).coerceIn(0.06f, 0.94f)
-        outRgb[2] = (outRgb[2] + v).coerceIn(0.06f, 0.94f)
+
+        val v = valueNoise(x * 0.026f, z * 0.026f) * 0.065f
+        outRgb[0] = (r + v).coerceIn(0.06f, 0.94f)
+        outRgb[1] = (g + v).coerceIn(0.06f, 0.94f)
+        outRgb[2] = (b + v * 0.85f).coerceIn(0.06f, 0.94f)
     }
 }

@@ -21,8 +21,22 @@ class WorldTextures {
     val brickTex: Int = uploadSeamless(createBrickBitmap())
     val woodCrateTex: Int = uploadSeamless(createWoodCrateBitmap())
     val containerTex: Int = uploadSeamless(createContainerBitmap())
+    val roofShingleTex: Int = uploadSeamless(createRoofShingleBitmap())
 
     companion object {
+        private const val GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE
+        private const val GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF
+
+        private fun applyAnisotropy() {
+            val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: return
+            if (ext.contains("GL_EXT_texture_filter_anisotropic")) {
+                val maxAniso = FloatArray(1)
+                GLES30.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, maxAniso, 0)
+                val target = maxAniso[0].coerceIn(1f, 8f)
+                GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, target)
+            }
+        }
+
         private fun uploadSeamless(bmp: Bitmap): Int {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
@@ -31,6 +45,7 @@ class WorldTextures {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            applyAnisotropy()
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
             GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
@@ -38,22 +53,16 @@ class WorldTextures {
             return ids[0]
         }
 
-        /** Seamless high-frequency ground micro-detail (grass blades, soil grain & pebbles). Neutral brightness ~0.95 so vertex biome colors shine accurately. */
+        /** Seamless organic turf/soil/pebble micro-detail map with wrap-around clusters for tile-free terrain. */
         private fun createTerrainDetailBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            c.drawColor(Color.rgb(228, 232, 224))
+            c.drawColor(Color.rgb(218, 224, 214))
             val rng = Random(1013)
 
-            // Soft organic soil & moss blotches (tiled across edges)
-            for (i in 0 until 260) {
-                val x = rng.nextFloat() * s
-                val y = rng.nextFloat() * s
-                val r = 12f + rng.nextFloat() * 34f
-                val v = 195 + rng.nextInt(46)
-                p.color = Color.argb(38, v, v + 4, v - 6)
+            fun drawWrappedCircle(x: Float, y: Float, r: Float) {
                 for (ox in floatArrayOf(-s.toFloat(), 0f, s.toFloat())) {
                     for (oy in floatArrayOf(-s.toFloat(), 0f, s.toFloat())) {
                         if (x + ox in -r..(s + r) && y + oy in -r..(s + r)) {
@@ -62,25 +71,75 @@ class WorldTextures {
                     }
                 }
             }
-            // Crisp crisscrossing grass blades & straw flecks
-            p.strokeWidth = 1.6f
-            for (i in 0 until 2600) {
+
+            // Large organic moss, clover & soil patches (seamless across tile boundaries)
+            for (i in 0 until 220) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val len = 6f + rng.nextFloat() * 14f
+                val r = 16f + rng.nextFloat() * 44f
+                val dark = rng.nextBoolean()
+                val v = if (dark) 166 + rng.nextInt(34) else 220 + rng.nextInt(32)
+                p.color = Color.argb(46, v - 4, (v + 6).coerceAtMost(255), v - 10)
+                drawWrappedCircle(x, y, r)
+            }
+            // Medium organic tuft clumps
+            for (i in 0 until 850) {
+                val x = rng.nextFloat() * s
+                val y = rng.nextFloat() * s
+                val r = 4f + rng.nextFloat() * 11f
+                val v = 160 + rng.nextInt(82)
+                p.color = Color.argb(56, v - 6, (v + 8).coerceAtMost(255), v - 12)
+                drawWrappedCircle(x, y, r)
+            }
+            // Crisp crisscrossing wild grass & straw micro-blades
+            p.strokeWidth = 1.4f
+            for (i in 0 until 3200) {
+                val x = rng.nextFloat() * s
+                val y = rng.nextFloat() * s
+                val len = 5f + rng.nextFloat() * 12f
                 val ang = rng.nextFloat() * 6.283f
-                val shade = 175 + rng.nextInt(76)
-                p.color = Color.argb(120, shade - 10, (shade + 8).coerceAtMost(255), shade - 14)
+                val shade = 158 + rng.nextInt(92)
+                p.color = Color.argb(110, shade - 8, (shade + 10).coerceAtMost(255), shade - 14)
                 c.drawLine(x, y, x + kotlin.math.cos(ang) * len, y + kotlin.math.sin(ang) * len, p)
             }
-            // Small scattered natural pebbles
-            for (i in 0 until 320) {
+            // Scattered natural stone pebbles
+            for (i in 0 until 380) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val r = 1.4f + rng.nextFloat() * 2.6f
-                val g = 140 + rng.nextInt(80)
-                p.color = Color.argb(135, g, g - 4, g - 10)
+                val r = 1.2f + rng.nextFloat() * 2.5f
+                val g = 132 + rng.nextInt(88)
+                p.color = Color.argb(135, g, g - 3, g - 8)
                 c.drawCircle(x, y, r, p)
+            }
+            return bmp
+        }
+
+        /** Seamless overlapping architectural slate / terracotta roof shingles with deep shadow courses. */
+        private fun createRoofShingleBitmap(): Bitmap {
+            val s = 512
+            val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            c.drawColor(Color.rgb(168, 170, 174))
+            val rng = Random(7079)
+            val rows = 14
+            val cols = 10
+            val rh = s.toFloat() / rows
+            val cw = s.toFloat() / cols
+            for (r in 0 until rows) {
+                val off = if (r % 2 == 1) cw * 0.5f else 0f
+                for (col in -1..cols) {
+                    val x0 = col * cw + off
+                    val y0 = r * rh
+                    val tone = 168 + rng.nextInt(54)
+                    p.color = Color.rgb(tone, tone - 2, tone - 4)
+                    c.drawRect(x0 + 1.5f, y0 + 1.5f, x0 + cw - 1.5f, y0 + rh - 2f, p)
+                    // Deep overlapping shingle shadow lip along bottom edge
+                    p.color = Color.argb(130, 38, 40, 44)
+                    c.drawRect(x0, y0 + rh - 5f, x0 + cw, y0 + rh, p)
+                    p.color = Color.argb(42, 245, 245, 250)
+                    c.drawRect(x0 + 2f, y0 + 2f, x0 + cw - 2f, y0 + 4.5f, p)
+                }
             }
             return bmp
         }
