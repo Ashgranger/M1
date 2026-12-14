@@ -75,6 +75,8 @@ data class MinimapDot(
     val z: Float,
     val isAirdrop: Boolean = false,
     val isVehicle: Boolean = false,
+    val isBoat: Boolean = false,
+    val isBuggy: Boolean = false,
     val isEnemyShot: Boolean = false
 )
 
@@ -104,9 +106,13 @@ data class MatchHudState(
     val isSwimming: Boolean = false,
     val speedBoostActive: Boolean = false,
     val inVehicle: Boolean = false,
+    val vehicleName: String = "TACTICAL SUV",
+    val vehicleIsBoat: Boolean = false,
     val vehicleHp: Float = 0f,
     val vehicleMaxHp: Float = 320f,
     val vehicleSpeedKmh: Int = 0,
+    val vehicleBoost: Float = 100f,
+    val vehicleBoosting: Boolean = false,
     val activeSlot: Int = 0,
     val slots: List<WeaponSlotUi> = emptyList(),
     val reloading: Boolean = false,
@@ -119,6 +125,8 @@ data class MatchHudState(
     val grenadeCount: Int = 0,
     val interactPrompt: String? = null,
     val canEnterVehicle: Boolean = false,
+    val nearbyVehicleButtonLabel: String = "DRIVE",
+    val nearbyVehiclePrompt: String? = null,
     val scopeMode: ScopeMode = ScopeMode.NONE,
     val selectedScopeTier: Int = 2,
     val maxScopeTier: Int = 8,

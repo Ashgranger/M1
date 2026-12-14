@@ -414,20 +414,126 @@ fun MatchHudOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    // Interact Loot / Airdrop banner
-                    hud.interactPrompt?.let { prompt ->
+                    // Interact Loot / Airdrop banner (or Nearby Vehicle boarding prompt)
+                    val promptText = hud.interactPrompt
+                    if (promptText != null) {
                         Surface(
                             color = LegendaryAmber.copy(alpha = 0.90f),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.clickable { engine.input.pickupPressed.set(true) }
+                            modifier = Modifier
+                                .testTag("interact_loot_prompt")
+                                .clickable { engine.input.pickupPressed.set(true) }
                         ) {
-                            Text(prompt, style = MaterialTheme.typography.labelLarge, color = VoidObsidian, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                            Text(promptText, style = MaterialTheme.typography.labelLarge, color = VoidObsidian, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                        }
+                    } else {
+                        val vehiclePrompt = hud.nearbyVehiclePrompt
+                        if (!hud.inVehicle && vehiclePrompt != null) {
+                            val isBoatPrompt = hud.nearbyVehicleButtonLabel == "BOAT"
+                            val promptBg = if (isBoatPrompt) NeonCyan.copy(alpha = 0.92f) else LegendaryAmber.copy(alpha = 0.92f)
+                            Surface(
+                                color = promptBg,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .testTag("nearby_vehicle_prompt")
+                                    .clickable { engine.input.vehicleOrMeleePressed.set(true) }
+                            ) {
+                                Text(
+                                    text = vehiclePrompt,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VoidObsidian,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
 
-                    // Vehicle HUD strip when driving
+                    // Frosted Tactical Cockpit Telemetry Strip when driving / piloting
                     if (hud.inVehicle) {
-                        HudChip("JEEP ${hud.vehicleSpeedKmh} KM/H · HP ${hud.vehicleHp.toInt()}/${hud.vehicleMaxHp.toInt()}", LegendaryAmber)
+                        val accentCol = if (hud.vehicleIsBoat) NeonCyan else LegendaryAmber
+                        val hpFrac = (hud.vehicleHp / hud.vehicleMaxHp.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val boostFrac = (hud.vehicleBoost / 100f).coerceIn(0f, 1f)
+                        val hpColor = when {
+                            hpFrac < 0.35f -> CrimsonDanger
+                            hud.vehicleIsBoat -> NeonCyan
+                            else -> BioEmerald
+                        }
+                        Surface(
+                            color = Color(0xB80A0F14),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(
+                                width = if (hud.vehicleBoosting) 1.4.dp else 0.9.dp,
+                                color = if (hud.vehicleBoosting) accentCol else accentCol.copy(alpha = 0.48f)
+                            ),
+                            modifier = Modifier.width(264.dp).testTag("vehicle_telemetry_panel")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = hud.vehicleName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accentCol
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (hud.vehicleBoosting) {
+                                            Text(
+                                                text = "TURBO",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = if (hud.vehicleIsBoat) Color(0xFF7DD3FC) else Color(0xFFFDE047)
+                                            )
+                                        }
+                                        Text(
+                                            text = "${hud.vehicleSpeedKmh} KM/H",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFFF8FAFC)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${if (hud.vehicleIsBoat) "HULL" else "CHASSIS"} ${hud.vehicleHp.toInt()}/${hud.vehicleMaxHp.toInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 9.sp,
+                                        color = if (hpFrac < 0.35f) CrimsonDanger else Color(0xFFCBD5E1)
+                                    )
+                                    Text(
+                                        text = "BOOST ${hud.vehicleBoost.toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 9.sp,
+                                        color = if (hud.vehicleBoosting) accentCol else Color(0xFF94A3B8)
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { hpFrac },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                    color = hpColor,
+                                    trackColor = Color.White.copy(alpha = 0.14f)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { boostFrac },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                    color = if (hud.vehicleBoosting) Color(0xFFFDE047) else accentCol,
+                                    trackColor = Color.White.copy(alpha = 0.12f)
+                                )
+                            }
+                        }
                     }
 
                     // Shield, HP & Stamina Bars (clean tactical frosted glass)
@@ -580,11 +686,26 @@ fun MatchHudOverlay(
             }
             placedBtn("grenade", "${hud.selectedGrenade.name.take(3)} ${hud.grenadeCount}", Color(0xFFF59E0B)) { engine.input.grenadePressed.set(true) }
             placedBtn("heal", "MED ${hud.availableHealCount}", BioEmerald) { engine.input.healPressed.set(true) }
-            placedBtn("sprint", "RUN", Color(0xFFE2E8F0), active = engine.input.sprintLocked) {
-                engine.input.sprintLocked = !engine.input.sprintLocked
+            if (hud.inVehicle) {
+                val boostAccent = if (hud.vehicleIsBoat) NeonCyan else LegendaryAmber
+                placedBtn(
+                    key = "sprint",
+                    label = "BOOST",
+                    accent = boostAccent,
+                    active = hud.vehicleBoosting || engine.input.sprintHeld,
+                    holdMode = true,
+                    onHold = { engine.input.sprintHeld = it }
+                )
+            } else {
+                placedBtn("sprint", "RUN", Color(0xFFE2E8F0), active = engine.input.sprintLocked) {
+                    engine.input.sprintLocked = !engine.input.sprintLocked
+                }
             }
             if (hud.canEnterVehicle || hud.inVehicle) {
-                placedBtn("vehicle", if (hud.inVehicle) "EXIT" else "DRIVE", LegendaryAmber, active = hud.inVehicle) {
+                val isBoatAction = if (hud.inVehicle) hud.vehicleIsBoat else (hud.nearbyVehicleButtonLabel == "BOAT")
+                val vehicleBtnAccent = if (isBoatAction) NeonCyan else LegendaryAmber
+                val vehicleBtnLabel = if (hud.inVehicle) "EXIT" else hud.nearbyVehicleButtonLabel
+                placedBtn("vehicle", vehicleBtnLabel, vehicleBtnAccent, active = hud.inVehicle) {
                     engine.input.vehicleOrMeleePressed.set(true)
                 }
             }
@@ -1232,17 +1353,24 @@ private fun MiniMapWidget(hud: MatchHudState, onClick: () -> Unit) {
                     drawCircle(LegendaryAmber, radius = 5f, center = Offset(clampedX, clampedY))
                 }
 
-                // Dynamic Blips (Airdrops, Vehicles, Gunshots)
+                // Dynamic Blips (Airdrops, Speedboats, Tactical Buggies, SUVs, Gunshots)
                 hud.minimapDots.forEach { dot ->
                     val dx = cx + (dot.x - hud.playerX) * scale
                     val dy = cy + (dot.z - hud.playerZ) * scale
                     if (dx in 0f..size.width && dy in 0f..size.height) {
-                        val col = when {
-                            dot.isAirdrop -> LegendaryAmber
-                            dot.isEnemyShot -> CrimsonDanger
-                            else -> Color(0xFFD1D5DB)
+                        when {
+                            dot.isAirdrop -> drawCircle(LegendaryAmber, radius = 4.5f, center = Offset(dx, dy))
+                            dot.isEnemyShot -> drawCircle(CrimsonDanger, radius = 3.2f, center = Offset(dx, dy))
+                            dot.isBoat -> {
+                                drawCircle(Color(0xFF0A1926), radius = 4.2f, center = Offset(dx, dy))
+                                drawCircle(NeonCyan, radius = 3.2f, center = Offset(dx, dy))
+                            }
+                            dot.isBuggy -> {
+                                drawCircle(Color(0xFF1F1608), radius = 3.8f, center = Offset(dx, dy))
+                                drawCircle(Color(0xFFFBBF24), radius = 2.8f, center = Offset(dx, dy))
+                            }
+                            else -> drawCircle(Color(0xFFD1D5DB), radius = 2.6f, center = Offset(dx, dy))
                         }
-                        drawCircle(col, radius = if (dot.isAirdrop) 4.5f else 2.8f, center = Offset(dx, dy))
                     }
                 }
 
@@ -1378,6 +1506,26 @@ private fun FullTacticalMapModal(
                             drawContext.canvas.nativeCanvas.drawText(p.name.uppercase(), px, py - 4f, poiPaint)
                         }
 
+                        // Vehicles across Island (Speedboats in Cyan, Tactical Buggies in Gold, SUVs in Silver)
+                        hud.minimapDots.filter { it.isVehicle }.forEach { v ->
+                            val vx = toX(v.x)
+                            val vy = toY(v.z)
+                            when {
+                                v.isBoat -> {
+                                    drawCircle(VoidObsidian, radius = 4.4f, center = Offset(vx, vy))
+                                    drawCircle(NeonCyan, radius = 3.3f, center = Offset(vx, vy))
+                                }
+                                v.isBuggy -> {
+                                    drawCircle(VoidObsidian, radius = 4.0f, center = Offset(vx, vy))
+                                    drawCircle(Color(0xFFFBBF24), radius = 3.0f, center = Offset(vx, vy))
+                                }
+                                else -> {
+                                    drawCircle(VoidObsidian, radius = 3.6f, center = Offset(vx, vy))
+                                    drawCircle(Color(0xFFE2E8F0), radius = 2.6f, center = Offset(vx, vy))
+                                }
+                            }
+                        }
+
                         // Airdrops
                         hud.minimapDots.filter { it.isAirdrop }.forEach { d ->
                             drawCircle(CrimsonDanger, radius = 5.5f, center = Offset(toX(d.x), toY(d.z)))
@@ -1403,14 +1551,15 @@ private fun FullTacticalMapModal(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("TACTICAL MAP", style = MaterialTheme.typography.headlineMedium, color = LegendaryAmber)
                         Text("GRID: ${hud.gridSquare}", style = MaterialTheme.typography.labelLarge, color = NeonCyan)
                         Text("Tap anywhere on the A1–H8 grid to place a GPS Waypoint Pin.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text("• White Ring: Next Safe Zone", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
                         Text("• Blue Ring: Storm Wall", style = MaterialTheme.typography.labelSmall, color = Color(0xFF60A5FA))
-                        Text("• Amber Pin: Your Waypoint", style = MaterialTheme.typography.labelSmall, color = LegendaryAmber)
+                        Text("• Cyan Dot: Assault Speedboat", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                        Text("• Gold Dot: Tactical Buggy / SUV", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFBBF24))
                         Text("• Red Dot: Supply Airdrop", style = MaterialTheme.typography.labelSmall, color = CrimsonDanger)
                         if (hud.waypointX != null && hud.waypointZ != null) {
                             val dist = sqrt((hud.waypointX - hud.playerX) * (hud.waypointX - hud.playerX) + (hud.waypointZ - hud.playerZ) * (hud.waypointZ - hud.playerZ)).toInt()

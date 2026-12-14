@@ -273,13 +273,15 @@ class BotAiController(
             }
         }
 
-        // 9. Vehicle pickup if far from safe center
+        // 9. Vehicle pickup if far from safe center (buggies & SUVs for fast storm rotation)
         if (bot.vehicleId < 0 && distStorm > stormRadius * 0.55f) {
-            val jeep = world.vehicles.firstOrNull { !it.exploded && it.driverId < 0 && distSq(bot.x, bot.z, it.x, it.z) < 26f * 26f }
-            if (jeep != null) {
+            val ride = world.vehicles.firstOrNull {
+                !it.exploded && !it.type.isWatercraft && it.driverId < 0 && distSq(bot.x, bot.z, it.x, it.z) < 28f * 28f
+            }
+            if (ride != null) {
                 bot.aiState = BotAiState.DRIVE_VEHICLE
-                bot.aiWaypointX = jeep.x
-                bot.aiWaypointZ = jeep.z
+                bot.aiWaypointX = ride.x
+                bot.aiWaypointZ = ride.z
                 return
             }
         }

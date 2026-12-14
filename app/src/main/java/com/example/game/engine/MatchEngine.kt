@@ -21,6 +21,8 @@ import com.example.game.entities.CombatPools
 import com.example.game.entities.DropPhase
 import com.example.game.entities.LootKind
 import com.example.game.entities.ProjectileKind
+import com.example.game.entities.VehicleEntity
+import com.example.game.entities.VehicleType
 import com.example.game.entities.WeaponInstance
 import com.example.game.entities.WorldLootItem
 import com.example.game.progression.MatchResultReport
@@ -153,6 +155,7 @@ class MatchEngine(
 
     // Scratch buffers
     private val lookScratch = FloatArray(2)
+    private val terrainNormalScratch = FloatArray(3)
     private val collisionScratch = ArrayList<WorldAabb>(32)
     private val botAi = BotAiController(world, rng)
     private var hudAccum = 0f
@@ -413,6 +416,19 @@ class MatchEngine(
         audio.weatherWind = weatherWindStrength
         audio.weatherFog = weatherFogDensity
         audio.weatherWetness = weatherWetness
+        val obsVeh = if (obs.vehicleId >= 0) world.vehicles.getOrNull(obs.vehicleId) else null
+        if (obsVeh != null && !obsVeh.exploded) {
+            audio.vehicleEngineMode = when (obsVeh.type) {
+                VehicleType.BUGGY -> 1
+                VehicleType.SUV -> 2
+                VehicleType.SPEEDBOAT -> 3
+            }
+            val spdNorm = (abs(obsVeh.speed) / obsVeh.type.maxSpeed).coerceIn(0f, 1.35f)
+            audio.vehicleThrottleNorm = (spdNorm + if (obsVeh.isBoosting) 0.28f else 0f).coerceIn(0f, 1.45f)
+        } else {
+            audio.vehicleEngineMode = 0
+            audio.vehicleThrottleNorm = 0f
+        }
 
         // Check Victory condition (1 alive)
         val aliveCount = actors.count { it.alive }
@@ -544,21 +560,57 @@ class MatchEngine(
             return
         }
 
-        // Vehicle Driving
+        // Vehicle Driving & Speedboat Piloting (with Turbo Boost & smooth chase-camera steering)
         if (human.vehicleId >= 0) {
             val veh = world.vehicles.getOrNull(human.vehicleId)
             if (veh != null && !veh.exploded) {
                 vehicleDriveTimeSec += dt
-                val accel = 26f
-                if (abs(my) > 0.05f) {
-                    veh.speed = (veh.speed + my * accel * dt).coerceIn(-14f, 34f)
+                val vt = veh.type
+                val wantsBoost = (input.sprintHeld || input.sprintLocked) && my > 0.25f && veh.boostEnergy > 4f
+                veh.isBoosting = wantsBoost
+                if (wantsBoost) {
+                    veh.boostEnergy = (veh.boostEnergy - 26f * dt).coerceAtLeast(0f)
                 } else {
-                    veh.speed *= (1f - (dt * 3.5f).coerceAtMost(0.9f))
+                    veh.boostEnergy = (veh.boostEnergy + 14f * dt).coerceAtMost(100f)
                 }
-                if (abs(veh.speed) > 0.6f) {
-                    val turnSign = if (veh.speed >= 0f) 1f else -1f
-                    veh.yaw -= mx * 2.15f * turnSign * dt
+
+                val topFwd = if (wantsBoost) vt.boostSpeed else vt.maxSpeed
+                val effAccel = if (wantsBoost) vt.accel * 1.45f else vt.accel
+                if (abs(my) > 0.05f) {
+                    val braking = (my < 0f && veh.speed > 1.2f) || (my > 0f && veh.speed < -1.2f)
+                    val deltaSpd = my * (if (braking) effAccel * 1.65f else effAccel) * dt
+                    veh.speed = (veh.speed + deltaSpd).coerceIn(-vt.reverseSpeed, topFwd)
+                } else {
+                    val dragRate = if (vt.isWatercraft) 2.2f else 3.4f
+                    veh.speed *= (1f - (dt * dragRate).coerceAtMost(0.92f))
                 }
+
+                // Smooth front-wheel / outboard-rudder visual steer angle
+                val targetSteer = (-mx).coerceIn(-1f, 1f)
+                veh.steerAngle += (targetSteer - veh.steerAngle) * (dt * 10f).coerceAtMost(1f)
+
+                val minSteerSpd = if (vt.isWatercraft) 0.25f else 0.55f
+                if (abs(veh.speed) > minSteerSpd || (vt.isWatercraft && abs(mx) > 0.1f)) {
+                    val turnSign = if (veh.speed >= -0.05f) 1f else -1f
+                    val speedFactor = if (vt.isWatercraft) {
+                        (0.45f + (abs(veh.speed) / vt.maxSpeed).coerceIn(0f, 1f) * 0.70f)
+                    } else {
+                        (0.55f + (abs(veh.speed) / vt.maxSpeed).coerceIn(0f, 1f) * 0.55f)
+                    }
+                    val yawDelta = -mx * vt.turnRate * speedFactor * turnSign * dt
+                    veh.yaw += yawDelta
+                    // Chase camera naturally rotates with steering while still letting you look around freely
+                    human.yaw += yawDelta * 0.85f
+                }
+
+                // Gentle camera recentering behind vehicle heading when accelerating without look drag
+                if (abs(veh.speed) > 4f && abs(lookScratch[0]) < 0.002f) {
+                    var diff = veh.yaw - human.yaw
+                    while (diff > PI) diff -= (2.0 * PI).toFloat()
+                    while (diff < -PI) diff += (2.0 * PI).toFloat()
+                    human.yaw += diff * (dt * 2.4f).coerceAtMost(0.25f)
+                }
+
                 if (input.vehicleOrMeleePressed.getAndSet(false) || input.jumpPressed.getAndSet(false)) {
                     exitVehicle(human)
                 }
@@ -869,54 +921,220 @@ class MatchEngine(
         for (i in 0 until world.vehicles.size) {
             val v = world.vehicles[i]
             if (v.exploded) continue
-            if (abs(v.speed) > 0.05f) {
-                val nx = (v.x + sin(v.yaw) * v.speed * dt).coerceIn(-WorldConfig.HALF_WORLD + 12f, WorldConfig.HALF_WORLD - 12f)
-                val nz = (v.z + cos(v.yaw) * v.speed * dt).coerceIn(-WorldConfig.HALF_WORLD + 12f, WorldConfig.HALF_WORLD - 12f)
-                val ny = world.terrain.getHeight(nx, nz)
-                if (ny > WorldConfig.WATER_LEVEL - 0.5f) {
-                    v.x = nx; v.z = nz; v.y = ny
-                    // Rear tire dust plume at high speed
-                    if (abs(v.speed) > 8f && rng.nextFloat() < dt * 16f) {
-                        val backX = v.x - sin(v.yaw) * 2.1f
-                        val backZ = v.z - cos(v.yaw) * 2.1f
-                        pools.spawnParticle(
-                            backX + (rng.nextFloat() - 0.5f) * 1.4f, v.y + 0.18f, backZ + (rng.nextFloat() - 0.5f) * 1.4f,
-                            (rng.nextFloat() - 0.5f) * 1.2f, 0.85f + rng.nextFloat() * 0.6f, (rng.nextFloat() - 0.5f) * 1.2f,
-                            0.62f, 0.56f, 0.46f, 0.62f, 0.65f, 0.6f, isSmoke = true
-                        )
-                    }
-                } else {
-                    v.speed *= -0.3f
-                }
-                if (v.driverId < 0) v.speed *= (1f - (dt * 4f).coerceAtMost(0.95f))
+            val vt = v.type
+            val fwdX = sin(v.yaw)
+            val fwdZ = cos(v.yaw)
+            val rightX = -cos(v.yaw)
+            val rightZ = sin(v.yaw)
 
-                // Roadkill check if moving fast
-                if (abs(v.speed) > 12f && v.driverId >= 0) {
-                    val driver = actors.getOrNull(v.driverId)
-                    for (j in 0 until actors.size) {
-                        val target = actors[j]
-                        if (!target.alive || target.id == v.driverId || target.dropPhase != DropPhase.LANDED) continue
-                        val dSq = (target.x - v.x) * (target.x - v.x) + (target.z - v.z) * (target.z - v.z)
-                        if (dSq < 2.6f * 2.6f) {
-                            applyDamage(target, driver, 55f, false, "Vehicle", v.x, v.z)
-                            v.speed *= 0.65f
+            if (v.driverId < 0) {
+                v.isBoosting = false
+                v.boostEnergy = (v.boostEnergy + 10f * dt).coerceAtMost(100f)
+                v.steerAngle *= (1f - (dt * 6f).coerceAtMost(0.9f))
+            }
+
+            if (vt.isWatercraft) {
+                // --- ASSAULT SPEEDBOAT WATER BUOYANCY, PLANING & WAKE PHYSICS ---
+                val waveBob = sin(matchTimeSec * 2.4f + v.x * 0.07f + v.z * 0.05f) * 0.09f
+                val waveRoll = cos(matchTimeSec * 1.9f + v.x * 0.06f) * 0.045f
+                if (abs(v.speed) > 0.05f) {
+                    val nx = (v.x + fwdX * v.speed * dt).coerceIn(-WorldConfig.HALF_WORLD + 24f, WorldConfig.HALF_WORLD - 24f)
+                    val nz = (v.z + fwdZ * v.speed * dt).coerceIn(-WorldConfig.HALF_WORLD + 24f, WorldConfig.HALF_WORLD - 24f)
+                    val seabedY = world.terrain.getHeight(nx, nz)
+                    var blocked = false
+                    world.spatialGrid.queryNearby(nx, nz, 3.6f, collisionScratch)
+                    for (ci in 0 until collisionScratch.size) {
+                        val box = collisionScratch[ci]
+                        if (box.kind != ColliderKind.BUILDING_WALL && box.kind != ColliderKind.ROCK) continue
+                        if (nx + 1.45f > box.minX && nx - 1.45f < box.maxX &&
+                            nz + 1.45f > box.minZ && nz - 1.45f < box.maxZ &&
+                            WorldConfig.WATER_LEVEL + 1.5f > box.minY && WorldConfig.WATER_LEVEL - 0.5f < box.maxY
+                        ) {
+                            blocked = true
+                            break
                         }
+                    }
+
+                    if (!blocked && seabedY < WorldConfig.WATER_LEVEL + 0.18f) {
+                        v.x = nx
+                        v.z = nz
+                        // Gently resist beaching onto dry sand while still allowing backing out cleanly
+                        if (seabedY > WorldConfig.WATER_LEVEL - 0.20f) {
+                            v.speed *= (1f - (dt * 4.5f).coerceAtMost(0.85f))
+                        }
+                        // Twin whitewater wake plumes & bow spray when cruising / boosting
+                        val absSpd = abs(v.speed)
+                        if (absSpd > 3.5f && rng.nextFloat() < dt * (if (v.isBoosting) 36f else 24f)) {
+                            val sternX = v.x - fwdX * 2.75f
+                            val sternZ = v.z - fwdZ * 2.75f
+                            val side = if (rng.nextBoolean()) 0.72f else -0.72f
+                            pools.spawnParticle(
+                                sternX + rightX * side + (rng.nextFloat() - 0.5f) * 0.4f,
+                                WorldConfig.WATER_LEVEL + 0.14f,
+                                sternZ + rightZ * side + (rng.nextFloat() - 0.5f) * 0.4f,
+                                rightX * side * (1.8f + absSpd * 0.07f) - fwdX * 1.6f,
+                                0.85f + absSpd * 0.045f + rng.nextFloat() * 0.5f,
+                                rightZ * side * (1.8f + absSpd * 0.07f) - fwdZ * 1.6f,
+                                0.86f, 0.94f, 0.98f,
+                                if (v.isBoosting) 0.72f else 0.54f,
+                                0.62f, 3.2f, isSmoke = true
+                            )
+                            if (absSpd > 14f) {
+                                // Frothy bow spray slicing open water
+                                val bowX = v.x + fwdX * 2.1f
+                                val bowZ = v.z + fwdZ * 2.1f
+                                pools.spawnParticle(
+                                    bowX + rightX * side * 1.15f,
+                                    WorldConfig.WATER_LEVEL + 0.20f,
+                                    bowZ + rightZ * side * 1.15f,
+                                    rightX * side * 3.2f,
+                                    1.6f + rng.nextFloat() * 0.9f,
+                                    rightZ * side * 3.2f,
+                                    0.90f, 0.96f, 1.0f,
+                                    0.38f, 0.42f, 6.2f, isSmoke = true
+                                )
+                            }
+                        }
+                    } else {
+                        v.speed *= -0.25f
+                    }
+                    if (v.driverId < 0) v.speed *= (1f - (dt * 2.8f).coerceAtMost(0.9f))
+                }
+                val spdRatio = (v.speed / vt.maxSpeed).coerceIn(-0.4f, 1.3f)
+                v.y = WorldConfig.WATER_LEVEL + waveBob + max(0f, spdRatio) * 0.10f
+                val targetPitch = -max(0f, spdRatio) * 0.13f + sin(matchTimeSec * 2.6f + v.z * 0.08f) * 0.035f
+                val targetRoll = v.steerAngle * spdRatio * 0.26f + waveRoll
+                v.pitch += (targetPitch - v.pitch) * (dt * 7f).coerceAtMost(1f)
+                v.roll += (targetRoll - v.roll) * (dt * 7f).coerceAtMost(1f)
+                v.wheelSpin += v.speed * dt * 5.0f
+            } else {
+                // --- LAND VEHICLES (TACTICAL BUGGY & ARMORED SUV) ---
+                if (abs(v.speed) > 0.05f) {
+                    val nx = (v.x + fwdX * v.speed * dt).coerceIn(-WorldConfig.HALF_WORLD + 12f, WorldConfig.HALF_WORLD - 12f)
+                    val nz = (v.z + fwdZ * v.speed * dt).coerceIn(-WorldConfig.HALF_WORLD + 12f, WorldConfig.HALF_WORLD - 12f)
+                    var groundY = world.terrain.getHeight(nx, nz)
+
+                    // Check bridge decks / raised concrete floors & solid wall/tree/rock obstacles
+                    val vehRad = if (vt == VehicleType.BUGGY) 1.45f else 1.80f
+                    var hitSolid = false
+                    world.spatialGrid.queryNearby(nx, nz, 4.2f, collisionScratch)
+                    for (ci in 0 until collisionScratch.size) {
+                        val box = collisionScratch[ci]
+                        if (nx + vehRad <= box.minX || nx - vehRad >= box.maxX ||
+                            nz + vehRad <= box.minZ || nz - vehRad >= box.maxZ
+                        ) continue
+                        when (box.kind) {
+                            ColliderKind.BUILDING_FLOOR, ColliderKind.RAMP -> {
+                                if (box.maxY <= v.y + 1.65f && box.maxY > groundY) {
+                                    groundY = box.maxY
+                                }
+                            }
+                            ColliderKind.CRATE, ColliderKind.BARREL -> {
+                                if (abs(v.speed) > 7f && v.driverId >= 0) {
+                                    val driver = actors.getOrNull(v.driverId)
+                                    if (driver != null) handlePropHit(box, 120f, driver)
+                                    v.speed *= 0.84f
+                                } else {
+                                    hitSolid = true
+                                }
+                            }
+                            else -> {
+                                if (groundY + 1.8f > box.minY && groundY + 0.35f < box.maxY) {
+                                    hitSolid = true
+                                }
+                            }
+                        }
+                    }
+
+                    if (!hitSolid && groundY > WorldConfig.WATER_LEVEL - 0.35f) {
+                        v.x = nx
+                        v.z = nz
+                        v.y = groundY
+                        // Biome-reactive off-road tire dust / snow / boost exhaust plumes
+                        val absSpd = abs(v.speed)
+                        if (absSpd > 7f && rng.nextFloat() < dt * (if (v.isBoosting) 30f else 18f)) {
+                            val biome = world.terrain.getBiome(v.x, v.z)
+                            val dr = if (biome == Biome.SNOW) 0.90f else if (biome == Biome.DESERT) 0.78f else 0.58f
+                            val dg = if (biome == Biome.SNOW) 0.92f else if (biome == Biome.DESERT) 0.66f else 0.52f
+                            val db = if (biome == Biome.SNOW) 0.96f else if (biome == Biome.DESERT) 0.44f else 0.40f
+                            val rearDist = if (vt == VehicleType.BUGGY) 1.65f else 2.15f
+                            val backX = v.x - fwdX * rearDist
+                            val backZ = v.z - fwdZ * rearDist
+                            pools.spawnParticle(
+                                backX + (rng.nextFloat() - 0.5f) * 1.4f, v.y + 0.20f, backZ + (rng.nextFloat() - 0.5f) * 1.4f,
+                                (rng.nextFloat() - 0.5f) * 1.4f, 0.95f + rng.nextFloat() * 0.65f, (rng.nextFloat() - 0.5f) * 1.4f,
+                                dr, dg, db,
+                                if (vt == VehicleType.BUGGY) 0.55f else 0.66f,
+                                0.62f, 0.6f, isSmoke = true
+                            )
+                            if (v.isBoosting) {
+                                pools.spawnParticle(
+                                    backX, v.y + 0.55f, backZ,
+                                    -fwdX * 5.5f, 0.4f, -fwdZ * 5.5f,
+                                    1.0f, 0.58f, 0.14f, 0.30f, 0.18f, 0f, isSmoke = false
+                                )
+                            }
+                        }
+                    } else {
+                        if (hitSolid && abs(v.speed) > 12f) {
+                            spawnImpactSparks(v.x + fwdX * 1.6f, v.y + 0.8f, v.z + fwdZ * 1.6f, 1.0f, 0.75f, 0.28f)
+                        }
+                        v.speed *= -0.28f
+                    }
+                    if (v.driverId < 0) v.speed *= (1f - (dt * 4.2f).coerceAtMost(0.95f))
+                }
+
+                // Terrain slope pitch/roll alignment + agile cornering suspension lean
+                world.terrain.getNormal(v.x, v.z, terrainNormalScratch)
+                val slopeFwd = terrainNormalScratch[0] * fwdX + terrainNormalScratch[2] * fwdZ
+                val slopeRight = terrainNormalScratch[0] * rightX + terrainNormalScratch[2] * rightZ
+                val spdRatio = (v.speed / vt.maxSpeed).coerceIn(-0.4f, 1.3f)
+                val targetPitch = slopeFwd.coerceIn(-0.42f, 0.42f)
+                val targetRoll = (-slopeRight - v.steerAngle * spdRatio * (if (vt == VehicleType.BUGGY) 0.16f else 0.11f)).coerceIn(-0.42f, 0.42f)
+                v.pitch += (targetPitch - v.pitch) * (dt * 9f).coerceAtMost(1f)
+                v.roll += (targetRoll - v.roll) * (dt * 9f).coerceAtMost(1f)
+                v.wheelSpin += v.speed * dt * (if (vt == VehicleType.BUGGY) 2.5f else 2.0f)
+            }
+
+            // Damaged vehicle engine smoke warning (< 38% HP)
+            if (v.hp < v.maxHp * 0.38f && rng.nextFloat() < dt * 8f) {
+                pools.spawnParticle(
+                    v.x + fwdX * 1.1f, v.y + 1.15f, v.z + fwdZ * 1.1f,
+                    (rng.nextFloat() - 0.5f) * 0.8f, 2.2f + rng.nextFloat(), (rng.nextFloat() - 0.5f) * 0.8f,
+                    0.18f, 0.18f, 0.20f, 0.58f, 0.85f, -0.5f, isSmoke = true
+                )
+            }
+
+            // High-speed roadkill / boat-ram collision against actors
+            if (abs(v.speed) > 11f && v.driverId >= 0) {
+                val driver = actors.getOrNull(v.driverId)
+                val hitRad = if (vt == VehicleType.SPEEDBOAT) 2.9f else 2.5f
+                for (j in 0 until actors.size) {
+                    val target = actors[j]
+                    if (!target.alive || target.id == v.driverId || target.dropPhase != DropPhase.LANDED) continue
+                    val dSq = (target.x - v.x) * (target.x - v.x) + (target.z - v.z) * (target.z - v.z)
+                    if (dSq < hitRad * hitRad && abs(target.y - v.y) < 2.8f) {
+                        val ramDmg = (45f + abs(v.speed) * 1.15f).coerceAtMost(95f)
+                        applyDamage(target, driver, ramDmg, false, vt.displayName, v.x, v.z)
+                        v.speed *= 0.68f
                     }
                 }
             }
-            // Keep driver locked inside jeep
+
+            // Keep driver locked inside seat
             if (v.driverId >= 0) {
                 val d = actors.getOrNull(v.driverId)
                 if (d != null && d.alive) {
-                    d.x = v.x; d.y = v.y + 0.9f; d.z = v.z
+                    d.x = v.x
+                    d.y = v.y + if (vt == VehicleType.SPEEDBOAT) 0.72f else if (vt == VehicleType.BUGGY) 0.68f else 0.90f
+                    d.z = v.z
                     if (!d.isHuman) {
-                        // Bot drives jeep toward waypoint
                         val dx = d.aiWaypointX - v.x
                         val dz = d.aiWaypointZ - v.z
                         val dist = sqrt(dx * dx + dz * dz)
-                        if (dist > 12f) {
+                        if (dist > 14f && !vt.isWatercraft) {
                             v.yaw = atan2(dx, dz)
-                            v.speed = 22f
+                            v.speed = (vt.maxSpeed * 0.68f)
                         } else {
                             exitVehicle(d)
                         }
@@ -925,6 +1143,26 @@ class MatchEngine(
                     v.driverId = -1
                 }
             }
+        }
+    }
+
+    private fun damageVehicle(v: VehicleEntity, dmg: Float, attacker: Actor?) {
+        if (v.exploded) return
+        v.hp -= dmg
+        if (v.hp <= 0f) {
+            v.hp = 0f
+            v.exploded = true
+            v.speed = 0f
+            v.isBoosting = false
+            if (v.driverId >= 0) {
+                val drv = actors.getOrNull(v.driverId)
+                if (drv != null) {
+                    exitVehicle(drv)
+                    applyDamage(drv, attacker, 78f, false, "${v.type.shortLabel} Blast", v.x, v.z)
+                }
+                v.driverId = -1
+            }
+            triggerExplosion(v.x, v.y + 1.1f, v.z, 11.5f, 105f, attacker, "${v.type.shortLabel} Blast")
         }
     }
 
@@ -1268,6 +1506,16 @@ class MatchEngine(
                 triggerExplosion(b.x, b.y + 0.8f, b.z, 10f, 95f, owner, "Chain Barrel")
             }
         }
+        // Damage nearby vehicles (buggies, speedboats, SUVs)
+        for (i in 0 until world.vehicles.size) {
+            val v = world.vehicles[i]
+            if (v.exploded) continue
+            val d = sqrt((v.x - x) * (v.x - x) + (v.z - z) * (v.z - z))
+            if (d <= radius * 1.1f) {
+                val falloff = (1f - d / (radius * 1.1f)).coerceIn(0.25f, 1f)
+                damageVehicle(v, maxDamage * 1.45f * falloff, owner)
+            }
+        }
     }
 
     fun applyDamage(
@@ -1493,6 +1741,25 @@ class MatchEngine(
                     }
                 }
 
+                var hitVehicle: VehicleEntity? = null
+                if (hitActor == null) {
+                    for (vi in 0 until world.vehicles.size) {
+                        val v = world.vehicles[vi]
+                        if (v.exploded) continue
+                        val vx = v.x - p.prevX
+                        val vz = v.z - p.prevZ
+                        val proj = (vx * dirX + ((v.y + 1.0f) - p.prevY) * dirY + vz * dirZ).coerceIn(0f, hitDist)
+                        val cx = p.prevX + dirX * proj
+                        val cy = p.prevY + dirY * proj
+                        val cz = p.prevZ + dirZ * proj
+                        val hSq = (cx - v.x) * (cx - v.x) + (cz - v.z) * (cz - v.z)
+                        if (hSq <= 2.15f * 2.15f && cy >= v.y - 0.2f && cy <= v.y + 2.25f) {
+                            hitDist = proj
+                            hitVehicle = v
+                        }
+                    }
+                }
+
                 val endX = p.prevX + dirX * hitDist
                 val endY = p.prevY + dirY * hitDist
                 val endZ = p.prevZ + dirZ * hitDist
@@ -1513,6 +1780,15 @@ class MatchEngine(
                     val label = p.weaponLabel.ifEmpty { "Rifle" }
                     applyDamage(hitActor, owner, dmg, hitHeadshot, label, owner?.x ?: p.prevX, owner?.z ?: p.prevZ, p.weaponId)
                     spawnImpactSparks(endX, endY, endZ, 1f, 0.22f, 0.32f)
+                    p.active = false
+                } else if (hitVehicle != null) {
+                    spawnImpactSparks(endX, endY, endZ, 1.0f, 0.82f, 0.28f)
+                    damageVehicle(hitVehicle, p.damage * 0.95f, owner)
+                    if (owner != null && owner.isHuman) {
+                        hitMarkerAlpha = 0.85f
+                        hitMarkerHeadshot = false
+                        audio.playHit(false)
+                    }
                     p.active = false
                 } else if (worldHit.hit) {
                     spawnImpactSparks(endX, endY, endZ, 1f, 0.85f, 0.42f)
@@ -1707,19 +1983,41 @@ class MatchEngine(
         }
     }
 
+    private fun findNearestBoardableVehicle(a: Actor): VehicleEntity? {
+        var best: VehicleEntity? = null
+        var bestDistSq = Float.MAX_VALUE
+        for (i in 0 until world.vehicles.size) {
+            val v = world.vehicles[i]
+            if (v.exploded || v.driverId >= 0) continue
+            if (!a.isHuman && v.type.isWatercraft) continue
+            val maxDist = if (v.type.isWatercraft) 8.2f else 5.8f
+            val dSq = (v.x - a.x) * (v.x - a.x) + (v.z - a.z) * (v.z - a.z)
+            if (dSq < maxDist * maxDist && dSq < bestDistSq) {
+                bestDistSq = dSq
+                best = v
+            }
+        }
+        return best
+    }
+
     fun tryToggleVehicle(a: Actor): Boolean {
         if (a.vehicleId >= 0) {
             exitVehicle(a)
             return true
         }
-        val veh = world.vehicles.firstOrNull {
-            !it.exploded && it.driverId < 0 &&
-                (it.x - a.x) * (it.x - a.x) + (it.z - a.z) * (it.z - a.z) < 5.5f * 5.5f
-        } ?: return false
+        val veh = findNearestBoardableVehicle(a) ?: return false
         veh.driverId = a.id
         a.vehicleId = veh.id
+        a.isCrouching = false
+        a.isSliding = false
+        a.isAiming = false
         a.cancelHeal()
-        if (a.isHuman) audio.playPickup()
+        if (a.isHuman) {
+            input.aimHeld = false
+            input.holdBreathHeld = false
+            a.yaw = veh.yaw
+            audio.playPickup()
+        }
         return true
     }
 
@@ -1727,9 +2025,30 @@ class MatchEngine(
         val veh = world.vehicles.getOrNull(a.vehicleId)
         if (veh != null) {
             veh.driverId = -1
-            a.x = veh.x + cos(veh.yaw) * 2.6f
-            a.z = veh.z - sin(veh.yaw) * 2.6f
-            a.y = world.terrain.getHeight(a.x, a.z) + 0.2f
+            veh.isBoosting = false
+            // For speedboats near shore, step cleanly onto dry beach if within 4.8m; otherwise disembark beside hull
+            var exitX = veh.x + cos(veh.yaw) * 2.7f
+            var exitZ = veh.z - sin(veh.yaw) * 2.7f
+            if (veh.type.isWatercraft) {
+                var bestY = world.terrain.getHeight(exitX, exitZ)
+                for (k in 0 until 8) {
+                    val ang = (k / 8f) * 6.283f
+                    val tx = veh.x + cos(ang) * 4.4f
+                    val tz = veh.z + sin(ang) * 4.4f
+                    val ty = world.terrain.getHeight(tx, tz)
+                    if (ty > WorldConfig.WATER_LEVEL + 0.15f && ty > bestY) {
+                        bestY = ty
+                        exitX = tx
+                        exitZ = tz
+                    }
+                }
+            }
+            a.x = exitX
+            a.z = exitZ
+            val groundY = world.terrain.getHeight(a.x, a.z)
+            a.y = max(groundY + 0.22f, WorldConfig.SWIM_DEPTH)
+            a.vx = 0f
+            a.vz = 0f
         }
         a.vehicleId = -1
     }
@@ -1884,8 +2203,10 @@ class MatchEngine(
         val nearLoot = if (nearDrop == null && human.alive && human.dropPhase == DropPhase.LANDED) {
             findNearestLoot(human.x, human.z, 4.8f, weaponsOnly = false)
         } else null
-        val nearVeh = human.alive && human.dropPhase == DropPhase.LANDED && human.vehicleId < 0 &&
-            world.vehicles.any { !it.exploded && it.driverId < 0 && (it.x - human.x) * (it.x - human.x) + (it.z - human.z) * (it.z - human.z) < 5.5f * 5.5f }
+        val nearVehEntity = if (human.alive && human.dropPhase == DropPhase.LANDED && human.vehicleId < 0) {
+            findNearestBoardableVehicle(human)
+        } else null
+        val nearVeh = nearVehEntity != null
 
         val prompt = when {
             nearDrop != null -> "OPEN LEGENDARY AIRDROP"
@@ -1902,14 +2223,22 @@ class MatchEngine(
             DamageIndicatorUi(angToSrc - human.yaw, di.alpha.coerceIn(0f, 1f))
         }
 
-        // Minimap dots (airdrops, nearby vehicles, recent gunshots)
-        val dots = ArrayList<MinimapDot>(24)
+        // Minimap dots (airdrops, island-wide buggies/speedboats/SUVs, recent gunshots)
+        val dots = ArrayList<MinimapDot>(64)
         for (d in airdrops) {
             if (!d.looted) dots.add(MinimapDot(d.x, d.z, isAirdrop = true))
         }
         for (v in world.vehicles) {
-            if (!v.exploded && (v.x - obs.x) * (v.x - obs.x) + (v.z - obs.z) * (v.z - obs.z) < 350f * 350f) {
-                dots.add(MinimapDot(v.x, v.z, isVehicle = true))
+            if (!v.exploded) {
+                dots.add(
+                    MinimapDot(
+                        x = v.x,
+                        z = v.z,
+                        isVehicle = true,
+                        isBoat = v.type == VehicleType.SPEEDBOAT,
+                        isBuggy = v.type == VehicleType.BUGGY
+                    )
+                )
             }
         }
         for (s in recentShotBlips) {
@@ -1937,9 +2266,13 @@ class MatchEngine(
             isSwimming = obs.isSwimming,
             speedBoostActive = obs.speedBoostTimer > 0f,
             inVehicle = veh != null,
+            vehicleName = veh?.type?.displayName ?: "TACTICAL SUV",
+            vehicleIsBoat = veh?.type?.isWatercraft == true,
             vehicleHp = veh?.hp ?: 0f,
             vehicleMaxHp = veh?.maxHp ?: 320f,
             vehicleSpeedKmh = ((abs(veh?.speed ?: 0f)) * 3.6f).toInt(),
+            vehicleBoost = veh?.boostEnergy ?: 100f,
+            vehicleBoosting = veh?.isBoosting == true,
             activeSlot = obs.activeSlot,
             slots = slotsUi,
             reloading = obs.reloading,
@@ -1952,6 +2285,8 @@ class MatchEngine(
             grenadeCount = obs.grenades[obs.selectedGrenade.ordinal],
             interactPrompt = prompt,
             canEnterVehicle = nearVeh || veh != null,
+            nearbyVehicleButtonLabel = nearVehEntity?.type?.buttonLabel ?: "DRIVE",
+            nearbyVehiclePrompt = nearVehEntity?.type?.actionPrompt,
             scopeMode = scopeMode,
             selectedScopeTier = input.preferredScopeTier.coerceAtMost(maxScopeTier),
             maxScopeTier = maxScopeTier,

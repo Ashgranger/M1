@@ -192,18 +192,79 @@ data class WorldLootItem(
     }
 }
 
+enum class VehicleType(
+    val displayName: String,
+    val shortLabel: String,
+    val actionPrompt: String,
+    val buttonLabel: String,
+    val maxSpeed: Float,
+    val boostSpeed: Float,
+    val reverseSpeed: Float,
+    val accel: Float,
+    val turnRate: Float,
+    val maxHp: Float,
+    val isWatercraft: Boolean
+) {
+    BUGGY(
+        displayName = "TACTICAL BUGGY",
+        shortLabel = "BUGGY",
+        actionPrompt = "DRIVE TACTICAL BUGGY",
+        buttonLabel = "BUGGY",
+        maxSpeed = 40f,
+        boostSpeed = 49f,
+        reverseSpeed = 16f,
+        accel = 34f,
+        turnRate = 2.65f,
+        maxHp = 240f,
+        isWatercraft = false
+    ),
+    SPEEDBOAT(
+        displayName = "ASSAULT SPEEDBOAT",
+        shortLabel = "BOAT",
+        actionPrompt = "PILOT SPEEDBOAT",
+        buttonLabel = "BOAT",
+        maxSpeed = 36f,
+        boostSpeed = 45f,
+        reverseSpeed = 12f,
+        accel = 25f,
+        turnRate = 2.15f,
+        maxHp = 290f,
+        isWatercraft = true
+    ),
+    SUV(
+        displayName = "TACTICAL SUV",
+        shortLabel = "SUV",
+        actionPrompt = "DRIVE TACTICAL SUV",
+        buttonLabel = "DRIVE",
+        maxSpeed = 34f,
+        boostSpeed = 41f,
+        reverseSpeed = 14f,
+        accel = 25f,
+        turnRate = 2.05f,
+        maxHp = 380f,
+        isWatercraft = false
+    )
+}
+
 data class VehicleEntity(
     val id: Int,
     var x: Float,
     var y: Float,
     var z: Float,
     var yaw: Float,
+    val type: VehicleType = VehicleType.SUV,
     var speed: Float = 0f,
-    var hp: Float = 320f,
-    val maxHp: Float = 320f,
+    var hp: Float = type.maxHp,
+    val maxHp: Float = type.maxHp,
     var driverId: Int = -1,
     var exploded: Boolean = false,
-    val colorRgb: FloatArray = floatArrayOf(0.18f, 0.34f, 0.48f)
+    val colorRgb: FloatArray = floatArrayOf(0.18f, 0.34f, 0.48f),
+    var pitch: Float = 0f,
+    var roll: Float = 0f,
+    var steerAngle: Float = 0f,
+    var wheelSpin: Float = 0f,
+    var boostEnergy: Float = 100f,
+    var isBoosting: Boolean = false
 )
 
 data class BreakableCrate(

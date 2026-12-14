@@ -12,6 +12,8 @@ import com.example.game.engine.ScreenDamageNumber
 import com.example.game.entities.DropPhase
 import com.example.game.entities.LootKind
 import com.example.game.entities.ProjectileKind
+import com.example.game.entities.VehicleEntity
+import com.example.game.entities.VehicleType
 import com.example.game.entities.WorldLootItem
 import com.example.game.world.ColliderKind
 import com.example.game.world.InstancedProp
@@ -23,6 +25,7 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -207,13 +210,21 @@ class ZoneZeroRenderer(
             val quality = engine.settings.qualityEnum()
             val tod = engine.timeOfDay
             val obs = engine.getObservedActor()
+            val obsVehicle = if (obs.vehicleId >= 0) engine.world.vehicles.getOrNull(obs.vehicleId) else null
 
             val scopeMode = engine.hudSnapshot.scopeMode
             val targetFov = when (scopeMode) {
                 ScopeMode.HOLO_1X, ScopeMode.SCOPE_2X, ScopeMode.SCOPE_4X, ScopeMode.SCOPE_8X -> scopeMode.fovDeg
                 ScopeMode.NONE -> when {
                     obs.dropPhase == DropPhase.IN_PLANE -> 68f
-                    obs.vehicleId >= 0 -> 66f
+                    obsVehicle != null -> {
+                        val baseFov = when (obsVehicle.type) {
+                            VehicleType.BUGGY -> 68f
+                            VehicleType.SPEEDBOAT -> 70f
+                            VehicleType.SUV -> 66f
+                        }
+                        baseFov + if (obsVehicle.isBoosting) 6.5f else 0f
+                    }
                     obs.isAiming -> 48f
                     obs.isSprinting -> 65f
                     else -> 60f
@@ -276,7 +287,14 @@ class ZoneZeroRenderer(
             } else {
                 val targetBack = when {
                     obs.dropPhase == DropPhase.FREEFALL || obs.dropPhase == DropPhase.PARACHUTE -> 8.2f
-                    obs.vehicleId >= 0 -> 8.6f
+                    obsVehicle != null -> {
+                        val baseBack = when (obsVehicle.type) {
+                            VehicleType.BUGGY -> 7.45f
+                            VehicleType.SPEEDBOAT -> 9.65f
+                            VehicleType.SUV -> 8.60f
+                        }
+                        baseBack + if (obsVehicle.isBoosting) 0.70f else 0f
+                    }
                     obs.isAiming -> 1.95f
                     obs.isSprinting -> 3.95f
                     else -> 3.55f
@@ -286,8 +304,14 @@ class ZoneZeroRenderer(
                 smoothShoulder += (targetShoulder - smoothShoulder) * (dt * 9f).coerceAtMost(1f)
 
                 val shoulderWithBob = smoothShoulder + bobSide
+                val vehicleCamLift = when (obsVehicle?.type) {
+                    VehicleType.BUGGY -> 2.05f
+                    VehicleType.SPEEDBOAT -> 2.75f
+                    VehicleType.SUV -> 2.25f
+                    null -> 0.36f
+                }
                 val targetCamX = anchorX - lookDx * smoothBackDist + rightX * shoulderWithBob
-                val targetCamY = anchorY - lookDy * smoothBackDist + (if (obs.vehicleId >= 0) 2.2f else 0.36f)
+                val targetCamY = anchorY - lookDy * smoothBackDist + vehicleCamLift
                 val targetCamZ = anchorZ - lookDz * smoothBackDist + rightZ * shoulderWithBob
 
                 val rayDx = targetCamX - anchorX
@@ -308,8 +332,9 @@ class ZoneZeroRenderer(
                 }
                 val ratio = (smoothCamSafeDist / rayLen).coerceIn(0.15f, 1f)
                 camX = anchorX + rayDx * ratio + shakeX
-                camY = (anchorY + rayDy * ratio + shakeY).coerceAtLeast(engine.world.terrain.getHeight(anchorX, anchorZ) + 0.45f)
                 camZ = anchorZ + rayDz * ratio
+                val minCamFloor = max(engine.world.terrain.getHeight(camX, camZ), WorldConfig.WATER_LEVEL + 0.15f) + 0.45f
+                camY = (anchorY + rayDy * ratio + shakeY).coerceAtLeast(minCamFloor)
 
                 val targetX = anchorX + lookDx * 50f + rightX * smoothShoulder * 0.22f
                 val targetY = anchorY + lookDy * 50f
@@ -442,11 +467,11 @@ class ZoneZeroRenderer(
             }
             GLES30.glEnable(GLES30.GL_CULL_FACE)
 
-            // 2e. Detailed Clear-Coat Tactical SUVs / UAZ 4x4s
+            // 2e. Detailed PBR Tactical Buggies, Assault Speedboats & Clear-Coat SUVs
             for (v in engine.world.vehicles) {
                 if (v.exploded) continue
-                if (!isInFrustumAndRange(v.x, v.z, maxBuildSq, 6f)) continue
-                drawTacticalVehicle(v.x, v.y, v.z, v.yaw, v.colorRgb)
+                if (!isInFrustumAndRange(v.x, v.z, maxBuildSq, 7f)) continue
+                drawVehicle(v)
             }
 
             // 2f. Detailed C-130 Hercules Military Transport Plane with Spinning Turboprops
@@ -589,8 +614,13 @@ class ZoneZeroRenderer(
                     drawContactShadow(a.x, gy + 0.06f, a.z, sRad, sRad * 1.15f, 0f, alpha)
                 }
                 for (v in engine.world.vehicles) {
-                    if (v.exploded || !isInFrustumAndRange(v.x, v.z, shadowRangeSq, 6f)) continue
-                    drawContactShadow(v.x, v.y + 0.08f, v.z, 3.35f, 5.85f, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0.66f)
+                    if (v.exploded || !isInFrustumAndRange(v.x, v.z, shadowRangeSq, 7f)) continue
+                    val vYawDeg = Math.toDegrees(v.yaw.toDouble()).toFloat()
+                    when (v.type) {
+                        VehicleType.SPEEDBOAT -> drawContactShadow(v.x, WorldConfig.WATER_LEVEL + 0.04f, v.z, 2.75f, 6.20f, vYawDeg, 0.38f)
+                        VehicleType.BUGGY -> drawContactShadow(v.x, v.y + 0.08f, v.z, 2.75f, 4.45f, vYawDeg, 0.64f)
+                        VehicleType.SUV -> drawContactShadow(v.x, v.y + 0.08f, v.z, 3.35f, 5.85f, vYawDeg, 0.66f)
+                    }
                 }
                 for (d in engine.airdrops) {
                     if (!isInFrustumAndRange(d.x, d.z, shadowRangeSq, 4f)) continue
@@ -816,53 +846,231 @@ class ZoneZeroRenderer(
         }
     }
 
-    /** Detailed GTA/PUBG UAZ / Tactical SUV with sloped hood/windshield, wheel arches, mirrors, roof rack & alloy rims! */
-    private fun drawTacticalVehicle(x: Float, y: Float, z: Float, yaw: Float, rgb: FloatArray) {
-        val yd = Math.toDegrees(yaw.toDouble()).toFloat()
-        fun part(
-            mesh: GpuMesh, ox: Float, oy: Float, oz: Float,
-            sx: Float, sy: Float, sz: Float, rotX: Float, rotZ: Float,
-            r: Float, g: Float, b: Float, matId: Int
-        ) {
-            Matrix.setIdentityM(modelMat, 0)
-            Matrix.translateM(modelMat, 0, x, y, z)
-            Matrix.rotateM(modelMat, 0, yd, 0f, 1f, 0f)
-            Matrix.translateM(modelMat, 0, ox, oy, oz)
-            if (rotX != 0f) Matrix.rotateM(modelMat, 0, rotX, 1f, 0f, 0f)
-            if (rotZ != 0f) Matrix.rotateM(modelMat, 0, rotZ, 0f, 0f, 1f)
-            Matrix.scaleM(modelMat, 0, sx, sy, sz)
-            drawLitMesh(mesh, modelMat, r, g, b, 1f, materialId = matId)
+    /** Dispatches 3D PBR vehicle rendering across Tactical Buggy, Assault Speedboat, and Tactical SUV. */
+    private fun drawVehicle(v: VehicleEntity) {
+        when (v.type) {
+            VehicleType.BUGGY -> drawTacticalBuggy(v)
+            VehicleType.SPEEDBOAT -> drawSpeedboat(v)
+            VehicleType.SUV -> drawTacticalSuv(v)
         }
+    }
+
+    /** Shared helper: renders a vehicle sub-part in full yaw/pitch/roll vehicle space with optional local steer/spin rotation. */
+    private fun drawVehiclePart(
+        v: VehicleEntity,
+        mesh: GpuMesh,
+        ox: Float, oy: Float, oz: Float,
+        sx: Float, sy: Float, sz: Float,
+        rotX: Float = 0f, rotY: Float = 0f, rotZ: Float = 0f,
+        r: Float, g: Float, b: Float,
+        matId: Int
+    ) {
+        val yawDeg = Math.toDegrees(v.yaw.toDouble()).toFloat()
+        val pitchDeg = Math.toDegrees(v.pitch.toDouble()).toFloat()
+        val rollDeg = Math.toDegrees(v.roll.toDouble()).toFloat()
+        Matrix.setIdentityM(modelMat, 0)
+        Matrix.translateM(modelMat, 0, v.x, v.y, v.z)
+        Matrix.rotateM(modelMat, 0, yawDeg, 0f, 1f, 0f)
+        if (pitchDeg != 0f) Matrix.rotateM(modelMat, 0, -pitchDeg, 1f, 0f, 0f)
+        if (rollDeg != 0f) Matrix.rotateM(modelMat, 0, rollDeg, 0f, 0f, 1f)
+        Matrix.translateM(modelMat, 0, ox, oy, oz)
+        if (rotY != 0f) Matrix.rotateM(modelMat, 0, rotY, 0f, 1f, 0f)
+        if (rotX != 0f) Matrix.rotateM(modelMat, 0, rotX, 1f, 0f, 0f)
+        if (rotZ != 0f) Matrix.rotateM(modelMat, 0, rotZ, 0f, 0f, 1f)
+        Matrix.scaleM(modelMat, 0, sx, sy, sz)
+        drawLitMesh(mesh, modelMat, r, g, b, 1f, materialId = matId)
+    }
+
+    /** Renders a compact seated helmeted operative inside open-cockpit buggies and speedboats when driven. */
+    private fun drawSeatedDriver(v: VehicleEntity, seatX: Float, seatY: Float, seatZ: Float) {
+        if (v.driverId < 0) return
+        val steerLean = v.steerAngle * 14f
+        // Armored vest torso
+        drawVehiclePart(v, soldierMeshes.torso, seatX, seatY + 0.32f, seatZ, 0.44f, 0.56f, 0.28f, rotX = -6f, rotZ = -steerLean * 0.4f, r = 0.22f, g = 0.25f, b = 0.21f, matId = MaterialIds.MAT_CLOTH)
+        // Tactical helmet + tinted visor
+        drawVehiclePart(v, soldierMeshes.head, seatX, seatY + 0.72f, seatZ + 0.02f, 0.23f, 0.25f, 0.24f, r = 0.74f, g = 0.58f, b = 0.47f, matId = MaterialIds.MAT_SKIN)
+        drawVehiclePart(v, soldierMeshes.altynHelmet, seatX, seatY + 0.75f, seatZ + 0.01f, 0.28f, 0.28f, 0.29f, r = 0.20f, g = 0.22f, b = 0.19f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.altynVisor, seatX, seatY + 0.72f, seatZ + 0.13f, 0.24f, 0.14f, 0.12f, r = 0.08f, g = 0.14f, b = 0.20f, matId = MaterialIds.MAT_VISOR_GLASS)
+        // Arms reaching forward to steering wheel / helm
+        drawVehiclePart(v, soldierMeshes.upperArm, seatX - 0.24f, seatY + 0.42f, seatZ + 0.22f, 0.12f, 0.42f, 0.12f, rotX = 66f, rotY = 14f, r = 0.25f, g = 0.27f, b = 0.23f, matId = MaterialIds.MAT_CLOTH)
+        drawVehiclePart(v, soldierMeshes.upperArm, seatX + 0.24f, seatY + 0.42f, seatZ + 0.22f, 0.12f, 0.42f, 0.12f, rotX = 66f, rotY = -14f, r = 0.25f, g = 0.27f, b = 0.23f, matId = MaterialIds.MAT_CLOTH)
+    }
+
+    /** High-Detail Off-Road Tactical Buggy: tubular roll cage, exposed suspension, oversized knobby steerable tires, rear turbo engine & open cockpit! */
+    private fun drawTacticalBuggy(v: VehicleEntity) {
+        val rgb = v.colorRgb
+        val steerDeg = Math.toDegrees(v.steerAngle.toDouble()).toFloat() * 34f
+        val spinDeg = Math.toDegrees(v.wheelSpin.toDouble()).toFloat()
+
+        // Armored skid-plate belly pan & low tubular chassis frame
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.48f, -0.05f, 1.48f, 0.24f, 3.35f, r = 0.13f, g = 0.14f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL)
+        // Tapered clear-coat front rally nose cowling + side body panels
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.76f, 1.18f, 1.24f, 0.34f, 1.32f, rotX = 10f, r = rgb[0], g = rgb[1], b = rgb[2], matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.64f, 1.88f, 0.94f, 0.20f, 0.48f, rotX = 16f, r = rgb[0] * 0.94f, g = rgb[1] * 0.94f, b = rgb[2] * 0.94f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.76f, 0.72f, -0.05f, 0.18f, 0.34f, 1.85f, r = rgb[0] * 0.90f, g = rgb[1] * 0.90f, b = rgb[2] * 0.90f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.76f, 0.72f, -0.05f, 0.18f, 0.34f, 1.85f, r = rgb[0] * 0.90f, g = rgb[1] * 0.90f, b = rgb[2] * 0.90f, matId = MaterialIds.MAT_CAR_PAINT)
+        // Front steel tubular brush-guard bumper + twin round rally LED headlights
+        drawVehiclePart(v, limbMesh, 0f, 0.56f, 2.08f, 0.10f, 1.38f, 0.10f, rotZ = 90f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, -0.44f, 0.78f, 1.94f, 0.24f, 0.14f, 0.24f, rotX = 90f, r = 1.0f, g = 0.96f, b = 0.78f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, limbMesh, 0.44f, 0.78f, 1.94f, 0.24f, 0.14f, 0.24f, rotX = 90f, r = 1.0f, g = 0.96f, b = 0.78f, matId = MaterialIds.MAT_VISOR_GLASS)
+
+        // Full Matte-Steel Tubular Roll Cage (A-pillars, roof rails, rear B/C diagonal struts, roof crossbars & LED lightbar)
+        for (side in floatArrayOf(-0.62f, 0.62f)) {
+            // Sloped A-pillar
+            drawVehiclePart(v, limbMesh, side, 1.18f, 0.58f, 0.08f, 1.12f, 0.08f, rotX = -34f, r = 0.17f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+            // Horizontal roof rail
+            drawVehiclePart(v, limbMesh, side, 1.62f, -0.34f, 0.08f, 1.38f, 0.08f, rotX = 90f, r = 0.17f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+            // Vertical B-pillar behind seats
+            drawVehiclePart(v, limbMesh, side, 1.12f, -0.68f, 0.08f, 1.04f, 0.08f, rotX = 8f, r = 0.17f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+            // Rear sloping C-pillar brace over engine bay
+            drawVehiclePart(v, limbMesh, side, 1.14f, -1.36f, 0.08f, 1.24f, 0.08f, rotX = 40f, r = 0.17f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+        }
+        // Roof crossbars + tactical roof LED bar + low mesh wind-deflector visor
+        drawVehiclePart(v, limbMesh, 0f, 1.62f, 0.26f, 0.08f, 1.32f, 0.08f, rotZ = 90f, r = 0.17f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, 0f, 1.62f, -0.96f, 0.08f, 1.32f, 0.08f, rotZ = 90f, r = 0.17f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.70f, 0.28f, 0.96f, 0.10f, 0.12f, r = 0.96f, g = 0.97f, b = 1.0f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.06f, 0.72f, 1.12f, 0.28f, 0.06f, rotX = -32f, r = 0.09f, g = 0.15f, b = 0.22f, matId = MaterialIds.MAT_VISOR_GLASS)
+
+        // Open Cockpit Interior: dashboard, steering column/wheel, twin bucket seats & seated driver
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.92f, 0.56f, 1.16f, 0.24f, 0.34f, r = 0.12f, g = 0.13f, b = 0.15f, matId = MaterialIds.MAT_CAST_IRON)
+        drawVehiclePart(v, limbMesh, -0.26f, 0.98f, 0.34f, 0.32f, 0.06f, 0.32f, rotX = 68f, r = 0.10f, g = 0.11f, b = 0.12f, matId = MaterialIds.MAT_DEFAULT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.28f, 0.76f, -0.24f, 0.44f, 0.58f, 0.36f, rotX = -12f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_CLOTH)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.28f, 0.76f, -0.24f, 0.44f, 0.58f, 0.36f, rotX = -12f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_CLOTH)
+        drawSeatedDriver(v, seatX = -0.28f, seatY = 0.64f, seatZ = -0.18f)
+
+        // Exposed Rear Turbo Engine Block, Twin Exhaust Pipes, Brake Lights & Angled Spare Wheel
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.80f, -1.28f, 1.04f, 0.54f, 0.88f, r = 0.22f, g = 0.24f, b = 0.27f, matId = MaterialIds.MAT_CAST_IRON)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.08f, -1.24f, 0.72f, 0.16f, 0.62f, r = 0.72f, g = 0.75f, b = 0.78f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, 0f, 1.18f, -1.78f, 0.78f, 0.28f, 0.78f, rotX = 56f, r = 0.10f, g = 0.10f, b = 0.11f, matId = MaterialIds.MAT_DEFAULT)
+        val exhaustR = if (v.isBoosting) 1.0f else 0.54f
+        val exhaustG = if (v.isBoosting) 0.58f else 0.56f
+        val exhaustB = if (v.isBoosting) 0.18f else 0.60f
+        drawVehiclePart(v, limbMesh, -0.36f, 0.64f, -1.86f, 0.13f, 0.44f, 0.13f, rotX = 84f, r = exhaustR, g = exhaustG, b = exhaustB, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, 0.36f, 0.64f, -1.86f, 0.13f, 0.44f, 0.13f, rotX = 84f, r = exhaustR, g = exhaustG, b = exhaustB, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.58f, 0.84f, -1.74f, 0.24f, 0.12f, 0.08f, r = 0.95f, g = 0.16f, b = 0.12f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.58f, 0.84f, -1.74f, 0.24f, 0.12f, 0.08f, r = 0.95f, g = 0.16f, b = 0.12f, matId = MaterialIds.MAT_VISOR_GLASS)
+
+        // Exposed Double-Wishbone Suspension Arms, Amber Coilover Shocks & 4 Oversized Knobby Off-Road Wheels
+        val wheelCoords = listOf(
+            Triple(-1.08f, 1.34f, true),
+            Triple(1.08f, 1.34f, true),
+            Triple(-1.14f, -1.32f, false),
+            Triple(1.14f, -1.32f, false)
+        )
+        for ((wx, wz, isFront) in wheelCoords) {
+            val sideSign = if (wx < 0f) -1f else 1f
+            // Wishbone arm + bright coilover shock absorber
+            drawVehiclePart(v, cubeMesh, sideSign * 0.72f, 0.48f, wz, 0.66f, 0.07f, 0.14f, r = 0.18f, g = 0.19f, b = 0.21f, matId = MaterialIds.MAT_GUNMETAL)
+            drawVehiclePart(v, limbMesh, sideSign * 0.76f, 0.74f, wz, 0.09f, 0.48f, 0.09f, rotZ = sideSign * 22f, r = 0.92f, g = 0.62f, b = 0.12f, matId = MaterialIds.MAT_CAR_PAINT)
+
+            val tireDia = if (isFront) 0.88f else 0.98f
+            val tireW = if (isFront) 0.40f else 0.48f
+            val tireY = tireDia * 0.5f
+            val wyRot = if (isFront) steerDeg else 0f
+            // Knobby rubber tire + deep-dish alloy rim + cross spoke bar (shows wheel rotation!)
+            drawVehiclePart(v, limbMesh, wx, tireY, wz, tireDia, tireW, tireDia, rotX = spinDeg, rotY = wyRot, rotZ = 90f, r = 0.09f, g = 0.09f, b = 0.10f, matId = MaterialIds.MAT_DEFAULT)
+            drawVehiclePart(v, limbMesh, wx + sideSign * 0.05f, tireY, wz, tireDia * 0.54f, tireW * 0.92f, tireDia * 0.54f, rotX = spinDeg, rotY = wyRot, rotZ = 90f, r = 0.66f, g = 0.69f, b = 0.74f, matId = MaterialIds.MAT_GUNMETAL)
+            drawVehiclePart(v, cubeMesh, wx + sideSign * (tireW * 0.51f), tireY, wz, 0.04f, tireDia * 0.44f, 0.10f, rotX = spinDeg, rotY = wyRot, r = 0.18f, g = 0.20f, b = 0.23f, matId = MaterialIds.MAT_GUNMETAL)
+        }
+    }
+
+    /** High-Detail Offshore Assault Speedboat: sleek pointed fiberglass V-hull, SSR marine windscreen, helm console, nav lights & pivoting twin outboards! */
+    private fun drawSpeedboat(v: VehicleEntity) {
+        val rgb = v.colorRgb
+        val rudderDeg = -Math.toDegrees(v.steerAngle.toDouble()).toFloat() * 32f
+
+        // Deep-V Lower Chine Hull (dark marine navy/charcoal bottom + tapered pointed bow sections)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.20f, -0.35f, 2.04f, 0.46f, 3.85f, r = 0.10f, g = 0.14f, b = 0.20f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.24f, 1.75f, 1.48f, 0.42f, 1.35f, rotX = -5f, r = 0.10f, g = 0.14f, b = 0.20f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.30f, 2.58f, 0.84f, 0.36f, 0.96f, rotX = -8f, r = 0.10f, g = 0.14f, b = 0.20f, matId = MaterialIds.MAT_CAR_PAINT)
+
+        // Glossy Clear-Coat Upper Fiberglass Hull + Racing Accent Stripe + Pointed Foredeck
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.56f, -0.30f, 2.26f, 0.44f, 4.10f, r = rgb[0], g = rgb[1], b = rgb[2], matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.62f, 1.90f, 1.66f, 0.40f, 1.45f, rotX = -3f, r = rgb[0], g = rgb[1], b = rgb[2], matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.66f, 2.82f, 0.92f, 0.30f, 0.92f, rotX = -6f, r = rgb[0], g = rgb[1], b = rgb[2], matId = MaterialIds.MAT_CAR_PAINT)
+        // High-contrast tactical sheer stripe + black rub-rail along gunwales
+        drawVehiclePart(v, cubeMesh, 0f, 0.64f, -0.10f, 2.30f, 0.10f, 4.00f, r = 0.92f, g = 0.26f, b = 0.16f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, cubeMesh, 0f, 0.78f, -0.25f, 2.32f, 0.08f, 4.12f, r = 0.10f, g = 0.11f, b = 0.12f, matId = MaterialIds.MAT_DEFAULT)
+
+        // Recessed Non-Slip Marine Cockpit Deck + Raised Gunwale Coamings
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.74f, -0.58f, 1.76f, 0.12f, 2.88f, r = 0.24f, g = 0.27f, b = 0.30f, matId = MaterialIds.MAT_ASPHALT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.96f, 0.88f, -0.52f, 0.22f, 0.24f, 3.05f, r = rgb[0] * 0.95f, g = rgb[1] * 0.95f, b = rgb[2] * 0.95f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.96f, 0.88f, -0.52f, 0.22f, 0.24f, 3.05f, r = rgb[0] * 0.95f, g = rgb[1] * 0.95f, b = rgb[2] * 0.95f, matId = MaterialIds.MAT_CAR_PAINT)
+
+        // Swept Wrap-Around Tinted SSR Marine Windscreen + Brushed Aluminum Frame
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.12f, 0.90f, 1.88f, 0.56f, 0.12f, rotX = -38f, r = 0.05f, g = 0.12f, b = 0.20f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.92f, 1.10f, 0.42f, 0.10f, 0.42f, 0.96f, rotX = -10f, r = 0.05f, g = 0.12f, b = 0.20f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.92f, 1.10f, 0.42f, 0.10f, 0.42f, 0.96f, rotX = -10f, r = 0.05f, g = 0.12f, b = 0.20f, matId = MaterialIds.MAT_VISOR_GLASS)
+
+        // Center Helm Console, Marine Wheel, Radar/GPS Glow Screen, Seats & Seated Pilot
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.98f, 0.48f, 1.44f, 0.44f, 0.54f, r = 0.16f, g = 0.18f, b = 0.21f, matId = MaterialIds.MAT_CAST_IRON)
+        drawVehiclePart(v, cubeMesh, -0.26f, 1.10f, 0.22f, 0.36f, 0.20f, 0.06f, rotX = -20f, r = 0.12f, g = 0.82f, b = 0.95f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, limbMesh, 0.26f, 1.06f, 0.14f, 0.36f, 0.06f, 0.36f, rotX = 64f, r = 0.62f, g = 0.66f, b = 0.72f, matId = MaterialIds.MAT_GUNMETAL)
+        // Padded Helm Bolster Bench + Stern Passenger Bench
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.96f, -0.54f, 1.48f, 0.44f, 0.50f, r = 0.18f, g = 0.20f, b = 0.24f, matId = MaterialIds.MAT_CLOTH)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.94f, -1.62f, 1.56f, 0.38f, 0.56f, r = 0.18f, g = 0.20f, b = 0.24f, matId = MaterialIds.MAT_CLOTH)
+        drawSeatedDriver(v, seatX = 0.26f, seatY = 0.76f, seatZ = -0.44f)
+
+        // Stainless Bow Rails, Tactical Searchlight, Port (Red) / Starboard (Green) Nav Lights & Stern Radar Arch
+        drawVehiclePart(v, limbMesh, -0.62f, 0.92f, 2.02f, 0.05f, 1.24f, 0.05f, rotX = 86f, rotY = 18f, r = 0.74f, g = 0.78f, b = 0.82f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, 0.62f, 0.92f, 2.02f, 0.05f, 1.24f, 0.05f, rotX = 86f, rotY = -18f, r = 0.74f, g = 0.78f, b = 0.82f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.90f, 2.74f, 0.26f, 0.18f, 0.22f, r = 1.0f, g = 0.97f, b = 0.84f, matId = MaterialIds.MAT_VISOR_GLASS)
+        // Port (red) and Starboard (green) marine navigation lamps
+        drawVehiclePart(v, sphereMesh, -0.98f, 0.96f, 1.12f, 0.13f, 0.13f, 0.16f, r = 1.0f, g = 0.16f, b = 0.14f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, sphereMesh, 0.98f, 0.96f, 1.12f, 0.13f, 0.13f, 0.16f, r = 0.12f, g = 0.96f, b = 0.34f, matId = MaterialIds.MAT_VISOR_GLASS)
+        // Rear Tactical Radar Arch
+        drawVehiclePart(v, limbMesh, -0.94f, 1.44f, -1.35f, 0.09f, 1.12f, 0.09f, rotX = -16f, r = 0.22f, g = 0.24f, b = 0.28f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, 0.94f, 1.44f, -1.35f, 0.09f, 1.12f, 0.09f, rotX = -16f, r = 0.22f, g = 0.24f, b = 0.28f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.96f, -1.52f, 1.98f, 0.12f, 0.22f, r = 0.22f, g = 0.24f, b = 0.28f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, limbMesh, 0f, 2.12f, -1.52f, 0.42f, 0.16f, 0.42f, r = 0.90f, g = 0.92f, b = 0.95f, matId = MaterialIds.MAT_CAR_PAINT)
+
+        // Twin Stern Pivoting Outboard Motors (turn with steering & show wake thrust glow when boosting)
+        for (ox in floatArrayOf(-0.46f, 0.46f)) {
+            drawVehiclePart(v, soldierMeshes.beveledBox, ox, 0.92f, -2.52f, 0.36f, 0.56f, 0.62f, rotY = rudderDeg, r = 0.11f, g = 0.12f, b = 0.14f, matId = MaterialIds.MAT_CAR_PAINT)
+            drawVehiclePart(v, soldierMeshes.beveledBox, ox, 0.46f, -2.54f, 0.18f, 0.68f, 0.34f, rotY = rudderDeg, r = 0.16f, g = 0.18f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+            if (v.isBoosting) {
+                drawVehiclePart(v, sphereMesh, ox, 0.22f, -2.92f, 0.34f, 0.26f, 0.72f, rotY = rudderDeg, r = 0.86f, g = 0.96f, b = 1.0f, matId = MaterialIds.MAT_VISOR_GLASS)
+            }
+        }
+    }
+
+    /** Detailed GTA/PUBG UAZ / Tactical SUV with dynamic suspension pitch/roll, steerable front wheels, roof rack & alloy rims! */
+    private fun drawTacticalSuv(v: VehicleEntity) {
+        val rgb = v.colorRgb
+        val steerDeg = Math.toDegrees(v.steerAngle.toDouble()).toFloat() * 30f
+        val spinDeg = Math.toDegrees(v.wheelSpin.toDouble()).toFloat()
+
         // Lower dark steel underbody skirt
-        part(soldierMeshes.beveledBox, 0f, 0.58f, 0f, 2.12f, 0.34f, 4.38f, 0f, 0f, 0.12f, 0.13f, 0.14f, MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.58f, 0f, 2.12f, 0.34f, 4.38f, r = 0.12f, g = 0.13f, b = 0.14f, matId = MaterialIds.MAT_GUNMETAL)
         // Main clear-coat SUV chassis + sculpted front hood + cabin body
-        part(soldierMeshes.beveledBox, 0f, 0.94f, 0f, 2.24f, 0.72f, 4.62f, 0f, 0f, rgb[0], rgb[1], rgb[2], MaterialIds.MAT_CAR_PAINT)
-        part(soldierMeshes.beveledBox, 0f, 1.30f, 1.48f, 1.98f, 0.18f, 1.42f, 4f, 0f, rgb[0] * 1.03f, rgb[1] * 1.03f, rgb[2] * 1.03f, MaterialIds.MAT_CAR_PAINT)
-        part(soldierMeshes.beveledBox, 0f, 1.66f, -0.38f, 1.96f, 0.78f, 2.48f, 0f, 0f, rgb[0] * 0.94f, rgb[1] * 0.94f, rgb[2] * 0.94f, MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.94f, 0f, 2.24f, 0.72f, 4.62f, r = rgb[0], g = rgb[1], b = rgb[2], matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.30f, 1.48f, 1.98f, 0.18f, 1.42f, rotX = 4f, r = rgb[0] * 1.03f, g = rgb[1] * 1.03f, b = rgb[2] * 1.03f, matId = MaterialIds.MAT_CAR_PAINT)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.66f, -0.38f, 1.96f, 0.78f, 2.48f, r = rgb[0] * 0.94f, g = rgb[1] * 0.94f, b = rgb[2] * 0.94f, matId = MaterialIds.MAT_CAR_PAINT)
         // Sloped front windshield glass + side cabin windows
-        part(soldierMeshes.beveledBox, 0f, 1.60f, 0.88f, 1.82f, 0.62f, 0.14f, -24f, 0f, 0.07f, 0.12f, 0.18f, MaterialIds.MAT_VISOR_GLASS)
-        part(soldierMeshes.beveledBox, 0f, 1.64f, -0.44f, 2.01f, 0.48f, 2.16f, 0f, 0f, 0.08f, 0.13f, 0.18f, MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.60f, 0.88f, 1.82f, 0.62f, 0.14f, rotX = -24f, r = 0.07f, g = 0.12f, b = 0.18f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 1.64f, -0.44f, 2.01f, 0.48f, 2.16f, r = 0.08f, g = 0.13f, b = 0.18f, matId = MaterialIds.MAT_VISOR_GLASS)
         // Tactical steel roof cargo rack rails
-        part(cubeMesh, -0.84f, 2.08f, -0.44f, 0.08f, 0.12f, 2.08f, 0f, 0f, 0.14f, 0.15f, 0.17f, MaterialIds.MAT_GUNMETAL)
-        part(cubeMesh, 0.84f, 2.08f, -0.44f, 0.08f, 0.12f, 2.08f, 0f, 0f, 0.14f, 0.15f, 0.17f, MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, cubeMesh, -0.84f, 2.08f, -0.44f, 0.08f, 0.12f, 2.08f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, cubeMesh, 0.84f, 2.08f, -0.44f, 0.08f, 0.12f, 2.08f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL)
         // Side mirrors
-        part(soldierMeshes.beveledBox, -1.20f, 1.38f, 0.72f, 0.22f, 0.16f, 0.14f, 0f, 0f, 0.12f, 0.13f, 0.14f, MaterialIds.MAT_GUNMETAL)
-        part(soldierMeshes.beveledBox, 1.20f, 1.38f, 0.72f, 0.22f, 0.16f, 0.14f, 0f, 0f, 0.12f, 0.13f, 0.14f, MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -1.20f, 1.38f, 0.72f, 0.22f, 0.16f, 0.14f, r = 0.12f, g = 0.13f, b = 0.14f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 1.20f, 1.38f, 0.72f, 0.22f, 0.16f, 0.14f, r = 0.12f, g = 0.13f, b = 0.14f, matId = MaterialIds.MAT_GUNMETAL)
         // Front steel bullbar bumper, slatted radiator grille, headlights & rear taillights
-        part(soldierMeshes.beveledBox, 0f, 0.72f, 2.40f, 2.18f, 0.26f, 0.24f, 0f, 0f, 0.14f, 0.15f, 0.17f, MaterialIds.MAT_GUNMETAL)
-        part(cubeMesh, 0f, 0.98f, 2.34f, 1.72f, 0.30f, 0.10f, 0f, 0f, 0.10f, 0.11f, 0.12f, MaterialIds.MAT_GUNMETAL)
-        part(soldierMeshes.beveledBox, -0.78f, 0.98f, 2.36f, 0.34f, 0.20f, 0.08f, 0f, 0f, 1.0f, 0.96f, 0.78f, MaterialIds.MAT_VISOR_GLASS)
-        part(soldierMeshes.beveledBox, 0.78f, 0.98f, 2.36f, 0.34f, 0.20f, 0.08f, 0f, 0f, 1.0f, 0.96f, 0.78f, MaterialIds.MAT_VISOR_GLASS)
-        part(soldierMeshes.beveledBox, -0.78f, 0.98f, -2.34f, 0.34f, 0.18f, 0.08f, 0f, 0f, 0.88f, 0.14f, 0.12f, MaterialIds.MAT_VISOR_GLASS)
-        part(soldierMeshes.beveledBox, 0.78f, 0.98f, -2.34f, 0.34f, 0.18f, 0.08f, 0f, 0f, 0.88f, 0.14f, 0.12f, MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0f, 0.72f, 2.40f, 2.18f, 0.26f, 0.24f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, cubeMesh, 0f, 0.98f, 2.34f, 1.72f, 0.30f, 0.10f, r = 0.10f, g = 0.11f, b = 0.12f, matId = MaterialIds.MAT_GUNMETAL)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.78f, 0.98f, 2.36f, 0.34f, 0.20f, 0.08f, r = 1.0f, g = 0.96f, b = 0.78f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.78f, 0.98f, 2.36f, 0.34f, 0.20f, 0.08f, r = 1.0f, g = 0.96f, b = 0.78f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, -0.78f, 0.98f, -2.34f, 0.34f, 0.18f, 0.08f, r = 0.88f, g = 0.14f, b = 0.12f, matId = MaterialIds.MAT_VISOR_GLASS)
+        drawVehiclePart(v, soldierMeshes.beveledBox, 0.78f, 0.98f, -2.34f, 0.34f, 0.18f, 0.08f, r = 0.88f, g = 0.14f, b = 0.12f, matId = MaterialIds.MAT_VISOR_GLASS)
         // Rear tailgate mounted spare wheel & chrome exhaust tailpipe
-        part(limbMesh, 0f, 1.12f, -2.40f, 0.80f, 0.28f, 0.80f, 90f, 0f, 0.11f, 0.11f, 0.12f, MaterialIds.MAT_DEFAULT)
-        part(limbMesh, -0.68f, 0.46f, -2.38f, 0.12f, 0.38f, 0.12f, 90f, 0f, 0.56f, 0.58f, 0.62f, MaterialIds.MAT_GUNMETAL)
-        // 4 Deep-Tread Off-Road Tires + Brushed Alloy Hubcap Rims + Wheel Flares
-        for ((wx, wz) in listOf(-1.14f to 1.40f, 1.14f to 1.40f, -1.14f to -1.40f, 1.14f to -1.40f)) {
-            part(limbMesh, wx, 0.46f, wz, 0.90f, 0.44f, 0.90f, 0f, 90f, 0.10f, 0.10f, 0.11f, MaterialIds.MAT_DEFAULT)
+        drawVehiclePart(v, limbMesh, 0f, 1.12f, -2.40f, 0.80f, 0.28f, 0.80f, rotX = 90f, r = 0.11f, g = 0.11f, b = 0.12f, matId = MaterialIds.MAT_DEFAULT)
+        drawVehiclePart(v, limbMesh, -0.68f, 0.46f, -2.38f, 0.12f, 0.38f, 0.12f, rotX = 90f, r = if (v.isBoosting) 1.0f else 0.56f, g = if (v.isBoosting) 0.56f else 0.58f, b = if (v.isBoosting) 0.18f else 0.62f, matId = MaterialIds.MAT_GUNMETAL)
+        // 4 Deep-Tread Off-Road Tires + Brushed Alloy Hubcap Rims (front wheels steer!)
+        for ((wx, wz, isFront) in listOf(Triple(-1.14f, 1.40f, true), Triple(1.14f, 1.40f, true), Triple(-1.14f, -1.40f, false), Triple(1.14f, -1.40f, false))) {
+            val wyRot = if (isFront) steerDeg else 0f
+            drawVehiclePart(v, limbMesh, wx, 0.46f, wz, 0.90f, 0.44f, 0.90f, rotX = spinDeg, rotY = wyRot, rotZ = 90f, r = 0.10f, g = 0.10f, b = 0.11f, matId = MaterialIds.MAT_DEFAULT)
             val rimX = wx + if (wx < 0f) -0.05f else 0.05f
-            part(limbMesh, rimX, 0.46f, wz, 0.50f, 0.40f, 0.50f, 0f, 90f, 0.64f, 0.67f, 0.72f, MaterialIds.MAT_GUNMETAL)
+            drawVehiclePart(v, limbMesh, rimX, 0.46f, wz, 0.50f, 0.40f, 0.50f, rotX = spinDeg, rotY = wyRot, rotZ = 90f, r = 0.64f, g = 0.67f, b = 0.72f, matId = MaterialIds.MAT_GUNMETAL)
         }
     }
 
@@ -1001,15 +1209,29 @@ class ZoneZeroRenderer(
             drawShadowMesh(pitchedRoofMesh, modelMat)
         }
 
-        // Vehicles cast solid body shadows
+        // Vehicles cast accurate directional body shadows (Buggy, Speedboat, SUV)
         for (v in engine.world.vehicles) {
             if (v.exploded) continue
             val dx = v.x - snapX; val dz = v.z - snapZ
             if (dx * dx + dz * dz > maxShadowSq) continue
             Matrix.setIdentityM(modelMat, 0)
-            Matrix.translateM(modelMat, 0, v.x, v.y + 1.05f, v.z)
-            Matrix.rotateM(modelMat, 0, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-            Matrix.scaleM(modelMat, 0, 2.2f, 1.55f, 4.55f)
+            when (v.type) {
+                VehicleType.BUGGY -> {
+                    Matrix.translateM(modelMat, 0, v.x, v.y + 0.86f, v.z)
+                    Matrix.rotateM(modelMat, 0, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+                    Matrix.scaleM(modelMat, 0, 1.95f, 1.32f, 3.85f)
+                }
+                VehicleType.SPEEDBOAT -> {
+                    Matrix.translateM(modelMat, 0, v.x, v.y + 0.68f, v.z)
+                    Matrix.rotateM(modelMat, 0, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+                    Matrix.scaleM(modelMat, 0, 2.24f, 1.16f, 5.75f)
+                }
+                VehicleType.SUV -> {
+                    Matrix.translateM(modelMat, 0, v.x, v.y + 1.05f, v.z)
+                    Matrix.rotateM(modelMat, 0, Math.toDegrees(v.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+                    Matrix.scaleM(modelMat, 0, 2.24f, 1.58f, 4.62f)
+                }
+            }
             drawShadowMesh(cubeMesh, modelMat)
         }
 

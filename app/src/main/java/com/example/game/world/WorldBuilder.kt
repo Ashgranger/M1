@@ -7,14 +7,17 @@ import com.example.game.config.ConsumableType
 import com.example.game.config.GrenadeType
 import com.example.game.config.Rarity
 import com.example.game.config.WeaponClass
+import com.example.game.config.WorldConfig
 import com.example.game.entities.BreakableCrate
 import com.example.game.entities.BushProp
 import com.example.game.entities.ExplosiveBarrel
 import com.example.game.entities.LootKind
 import com.example.game.entities.VehicleEntity
+import com.example.game.entities.VehicleType
 import com.example.game.entities.WorldLootItem
 import com.example.game.render.MaterialIds
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -72,7 +75,7 @@ class GameWorld(val seed: Int) {
     val bushes = ArrayList<BushProp>(220)
     val crates = ArrayList<BreakableCrate>(140)
     val barrels = ArrayList<ExplosiveBarrel>(90)
-    val vehicles = ArrayList<VehicleEntity>(22)
+    val vehicles = ArrayList<VehicleEntity>(48)
     val lootItems = ArrayList<WorldLootItem>(460)
     val navWaypoints = ArrayList<FloatArray>(128)
 
@@ -201,24 +204,65 @@ class GameWorld(val seed: Int) {
                 }
             }
 
-            // Spawn realistic off-road trucks / sedans near each outskirts POI
+            // Spawn tactical buggies & off-road SUVs near each outskirts POI
             val vCount = if (isMilitary) 3 else 2
             for (v in 0 until vCount) {
-                val va = rng.nextFloat() * 6.28f
-                val vx = poi.x + cos(va) * (poi.radius * 0.55f)
-                val vz = poi.z + sin(va) * (poi.radius * 0.55f)
+                val va = (v.toFloat() / vCount) * 6.283f + rng.nextFloat() * 1.1f
+                val vx = poi.x + cos(va) * (poi.radius * 0.56f)
+                val vz = poi.z + sin(va) * (poi.radius * 0.56f)
                 val vy = terrain.getHeight(vx, vz)
                 if (vy > 1.2f) {
-                    val col = pickVehicleColor(isMilitary, rng)
-                    vehicles.add(VehicleEntity(vehicles.size, vx, vy, vz, rng.nextFloat() * 6.28f, colorRgb = col))
+                    val vType = if (v == 0 || rng.nextFloat() < 0.65f) VehicleType.BUGGY else VehicleType.SUV
+                    val col = pickVehicleColor(vType, isMilitary, rng)
+                    vehicles.add(
+                        VehicleEntity(
+                            id = vehicles.size,
+                            x = vx,
+                            y = vy,
+                            z = vz,
+                            yaw = rng.nextFloat() * 6.283f,
+                            type = vType,
+                            colorRgb = col
+                        )
+                    )
                 }
             }
         }
 
-        // Road & highway AI navigation waypoints
-        for (seg in roadNetwork.segments) {
-            navWaypoints.add(floatArrayOf((seg.x1 + seg.x2) * 0.5f, (seg.z1 + seg.z2) * 0.5f))
+        // Road & highway AI navigation waypoints + roadside Tactical Buggies for rapid storm rotations
+        for (i in 0 until roadNetwork.segments.size) {
+            val seg = roadNetwork.segments[i]
+            val mx = (seg.x1 + seg.x2) * 0.5f
+            val mz = (seg.z1 + seg.z2) * 0.5f
+            navWaypoints.add(floatArrayOf(mx, mz))
+            if (!roadNetwork.isInsideDowntown(mx, mz) && i % 2 == 0) {
+                val segDx = seg.x2 - seg.x1
+                val segDz = seg.z2 - seg.z1
+                val segYaw = atan2(segDx, segDz)
+                // Park neatly on the right shoulder of the road
+                val perpX = -cos(segYaw) * (seg.width * 0.45f + 2.2f)
+                val perpZ = sin(segYaw) * (seg.width * 0.45f + 2.2f)
+                val bx = mx + perpX
+                val bz = mz + perpZ
+                val by = terrain.getHeight(bx, bz)
+                if (by > 1.35f) {
+                    vehicles.add(
+                        VehicleEntity(
+                            id = vehicles.size,
+                            x = bx,
+                            y = by,
+                            z = bz,
+                            yaw = segYaw,
+                            type = VehicleType.BUGGY,
+                            colorRgb = pickVehicleColor(VehicleType.BUGGY, false, rng)
+                        )
+                    )
+                }
+            }
         }
+
+        // Scatter Assault Speedboats around island coastlines, Harbor/Mire Docks, and inland lakes
+        spawnCoastalAndLakeSpeedboats(rng)
 
         // Instanced Trees (~500) strictly outside Downtown Metro & paved road corridors
         var attempts = 0
@@ -411,11 +455,22 @@ class GameWorld(val seed: Int) {
                     buildEnterableBuilding(b2x, baseY + 0.22f, b2z, 20f, 18f, 4.5f, floors = if ((bxIdx + bzIdx) % 2 == 0) 2 else 1, wallRgb = mat2, highTier = false, isDowntown = true, wallMaterialId = matId2, rng = rng)
                 }
 
-                // Parked city vehicle along the avenue curb
+                // Parked city vehicle (alternating Tactical SUV & agile Buggy) along the avenue curb
                 if ((bxIdx + bzIdx) % 2 == 0) {
                     val vx = av[bxIdx] + 4.5f
                     val vz = blockCz
-                    vehicles.add(VehicleEntity(vehicles.size, vx, baseY, vz, 0f, colorRgb = pickVehicleColor(false, rng)))
+                    val cityType = if (bxIdx == 1 || bzIdx == 1) VehicleType.BUGGY else VehicleType.SUV
+                    vehicles.add(
+                        VehicleEntity(
+                            id = vehicles.size,
+                            x = vx,
+                            y = baseY,
+                            z = vz,
+                            yaw = 0f,
+                            type = cityType,
+                            colorRgb = pickVehicleColor(cityType, false, rng)
+                        )
+                    )
                 }
                 navWaypoints.add(floatArrayOf(blockCx, av[bzIdx]))
             }
@@ -445,14 +500,125 @@ class GameWorld(val seed: Int) {
         }
     }
 
-    private fun pickVehicleColor(military: Boolean, rng: Random): FloatArray = when {
-        military -> floatArrayOf(0.28f, 0.33f, 0.23f) // Military olive drab
-        else -> when (rng.nextInt(5)) {
-            0 -> floatArrayOf(0.18f, 0.20f, 0.24f) // Matte charcoal SUV
-            1 -> floatArrayOf(0.58f, 0.18f, 0.16f) // GTA crimson sedan
-            2 -> floatArrayOf(0.76f, 0.74f, 0.70f) // Urban white truck
-            3 -> floatArrayOf(0.22f, 0.34f, 0.46f) // Steel blue cruiser
-            else -> floatArrayOf(0.62f, 0.50f, 0.28f) // Desert tan 4x4
+    private fun spawnCoastalAndLakeSpeedboats(rng: Random) {
+        // 1. 12 Perimeter Coastal Speedboats moored just off the island beaches facing outward
+        val coastCount = 12
+        for (i in 0 until coastCount) {
+            val ang = (i.toFloat() / coastCount) * (2f * PI.toFloat()) + 0.14f
+            val dirX = cos(ang)
+            val dirZ = sin(ang)
+            // Walk outward from 560m toward 920m to locate exact shoreline water shelf (-1.5m .. -0.35m)
+            var r = 560f
+            var placed = false
+            while (r <= 920f) {
+                val x = dirX * r
+                val z = dirZ * r
+                val h = terrain.getHeight(x, z)
+                if (h <= WorldConfig.WATER_LEVEL - 0.45f && h >= WorldConfig.WATER_LEVEL - 2.6f) {
+                    // Verify deeper navigable water slightly further out
+                    val outerH = terrain.getHeight(dirX * (r + 14f), dirZ * (r + 14f))
+                    if (outerH < WorldConfig.WATER_LEVEL - 0.8f) {
+                        val yawOut = atan2(dirX, dirZ) + (rng.nextFloat() - 0.5f) * 0.45f
+                        vehicles.add(
+                            VehicleEntity(
+                                id = vehicles.size,
+                                x = x,
+                                y = WorldConfig.WATER_LEVEL,
+                                z = z,
+                                yaw = yawOut,
+                                type = VehicleType.SPEEDBOAT,
+                                colorRgb = pickVehicleColor(VehicleType.SPEEDBOAT, false, rng)
+                            )
+                        )
+                        placed = true
+                        break
+                    }
+                }
+                r += 8f
+            }
+            if (!placed) {
+                val fx = dirX * 790f
+                val fz = dirZ * 790f
+                if (terrain.getHeight(fx, fz) < WorldConfig.WATER_LEVEL - 0.3f) {
+                    vehicles.add(
+                        VehicleEntity(
+                            id = vehicles.size,
+                            x = fx,
+                            y = WorldConfig.WATER_LEVEL,
+                            z = fz,
+                            yaw = atan2(dirX, dirZ),
+                            type = VehicleType.SPEEDBOAT,
+                            colorRgb = pickVehicleColor(VehicleType.SPEEDBOAT, false, rng)
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2. Inland Lakes & Southern River Bay Speedboats (moored near shorelines for quick water crossings)
+        for (lakeIdx in terrain.lakes.indices) {
+            val lake = terrain.lakes[lakeIdx]
+            val lcx = lake[0]
+            val lcz = lake[1]
+            val lRad = lake[2]
+            val boatsPerLake = if (lakeIdx == 0) 2 else 1
+            for (b in 0 until boatsPerLake) {
+                val shoreAng = (b * PI.toFloat()) + 0.65f + lakeIdx * 1.1f
+                val dirX = cos(shoreAng)
+                val dirZ = sin(shoreAng)
+                // Walk inward from rim toward lake center to find shallow moorage
+                var dist = lRad * 1.15f
+                while (dist >= lRad * 0.25f) {
+                    val bx = lcx + dirX * dist
+                    val bz = lcz + dirZ * dist
+                    val h = terrain.getHeight(bx, bz)
+                    if (h <= WorldConfig.WATER_LEVEL - 0.45f) {
+                        val yawTowardCenter = atan2(lcx - bx, lcz - bz)
+                        vehicles.add(
+                            VehicleEntity(
+                                id = vehicles.size,
+                                x = bx,
+                                y = WorldConfig.WATER_LEVEL,
+                                z = bz,
+                                yaw = yawTowardCenter,
+                                type = VehicleType.SPEEDBOAT,
+                                colorRgb = pickVehicleColor(VehicleType.SPEEDBOAT, false, rng)
+                            )
+                        )
+                        break
+                    }
+                    dist -= 4f
+                }
+            }
+        }
+    }
+
+    private fun pickVehicleColor(type: VehicleType, military: Boolean, rng: Random): FloatArray = when (type) {
+        VehicleType.BUGGY -> when {
+            military -> floatArrayOf(0.32f, 0.37f, 0.24f) // Recon olive buggy
+            else -> when (rng.nextInt(5)) {
+                0 -> floatArrayOf(0.76f, 0.56f, 0.14f) // Hazard rally amber-yellow
+                1 -> floatArrayOf(0.68f, 0.58f, 0.38f) // Desert tactical sand
+                2 -> floatArrayOf(0.70f, 0.24f, 0.14f) // Baja burnt orange
+                3 -> floatArrayOf(0.24f, 0.27f, 0.30f) // Stealth matte slate
+                else -> floatArrayOf(0.28f, 0.38f, 0.26f) // Ranger forest green
+            }
+        }
+        VehicleType.SPEEDBOAT -> when (rng.nextInt(4)) {
+            0 -> floatArrayOf(0.84f, 0.88f, 0.92f) // Maritime Arctic white
+            1 -> floatArrayOf(0.78f, 0.24f, 0.14f) // Coast Guard rescue orange-red
+            2 -> floatArrayOf(0.18f, 0.34f, 0.52f) // Naval interceptor blue
+            else -> floatArrayOf(0.26f, 0.32f, 0.36f) // Spec-Ops stealth slate
+        }
+        VehicleType.SUV -> when {
+            military -> floatArrayOf(0.28f, 0.33f, 0.23f) // Military olive drab
+            else -> when (rng.nextInt(5)) {
+                0 -> floatArrayOf(0.18f, 0.20f, 0.24f) // Matte charcoal SUV
+                1 -> floatArrayOf(0.58f, 0.18f, 0.16f) // Crimson cruiser
+                2 -> floatArrayOf(0.76f, 0.74f, 0.70f) // Urban white truck
+                3 -> floatArrayOf(0.22f, 0.34f, 0.46f) // Steel blue SUV
+                else -> floatArrayOf(0.62f, 0.50f, 0.28f) // Desert tan 4x4
+            }
         }
     }
 

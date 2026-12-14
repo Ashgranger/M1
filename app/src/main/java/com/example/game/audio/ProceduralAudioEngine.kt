@@ -34,6 +34,8 @@ class ProceduralAudioEngine {
     @Volatile var weatherWind: Float = 0.16f
     @Volatile var weatherFog: Float = 0f
     @Volatile var weatherWetness: Float = 0f
+    @Volatile var vehicleEngineMode: Int = 0 // 0 none, 1 buggy, 2 suv, 3 speedboat
+    @Volatile var vehicleThrottleNorm: Float = 0f
 
     private data class Voice(
         val type: VoiceType,
@@ -254,6 +256,9 @@ class ProceduralAudioEngine {
             var rainLpR = 0f
             var thunderLp = 0f
             var windWhistlePhase = 0f
+            var enginePhase = 0f
+            var wakeLpL = 0f
+            var wakeLpR = 0f
 
             while (running) {
                 if (isPaused) {
@@ -339,6 +344,34 @@ class ProceduralAudioEngine {
                             val rainGain = (0.045f + curRain * 0.165f) * curRain * sfxVol
                             left += (rainLpL + dropL) * rainGain
                             right += (rainLpR + dropR) * rainGain
+                        }
+
+                        // Real-time vehicle engine RPM (Buggy twin-cyl, SUV 4x4, Speedboat outboard + wake spray)
+                        val engMode = vehicleEngineMode
+                        if (engMode > 0 && !inPlane) {
+                            val thr = vehicleThrottleNorm.coerceIn(0f, 1.45f)
+                            val baseHz = when (engMode) {
+                                1 -> 56f + thr * 92f // Punchy high-revving off-road buggy
+                                3 -> 48f + thr * 76f // Twin-outboard marine hum
+                                else -> 38f + thr * 62f // Deep 4x4 SUV diesel
+                            }
+                            enginePhase += (2.0 * PI * baseHz * dt).toFloat()
+                            if (enginePhase > 6.283185f) enginePhase -= 6.283185f
+                            val cyl = sin(enginePhase) * 0.55f + sin(enginePhase * 2f) * 0.30f + sin(enginePhase * 3f) * 0.15f
+                            val engGain = (0.075f + thr * 0.085f) * sfxVol
+                            if (engMode == 3) {
+                                // Speedboat marine wake hiss & hull chop wash
+                                wakeLpL += (nextNoise() - wakeLpL) * (0.08f + thr * 0.16f)
+                                wakeLpR += (nextNoise() - wakeLpR) * (0.08f + thr * 0.16f)
+                                val wakeGain = (0.025f + thr * 0.135f) * sfxVol
+                                left += cyl * engGain + wakeLpL * wakeGain
+                                right += cyl * engGain + wakeLpR * wakeGain
+                            } else {
+                                // Land tire gravel & exhaust growl
+                                val tireNoise = nextNoise() * thr * 0.032f * sfxVol
+                                left += cyl * engGain + tireNoise
+                                right += cyl * engGain + tireNoise
+                            }
                         }
                     }
 
