@@ -59,6 +59,26 @@ data class PitchedRoofSpec(
     val b: Float
 )
 
+/**
+ * Architectural & environmental detail props:
+ * kind 0 = Rooftop HVAC chiller unit + fan shroud
+ * kind 1 = Rooftop elevator penthouse / stairwell bulkhead
+ * kind 2 = Tall steel aviation radio mast + blinking HDR red warning beacon
+ * kind 3 = Outskirts brick chimney + stone cap
+ * kind 4 = Coastal weathered timber dock pier deck
+ * kind 5 = Coastal barnacle-stained timber dock piling
+ */
+data class WorldDetailProp(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val sx: Float,
+    val sy: Float,
+    val sz: Float,
+    val rotY: Float,
+    val kind: Int
+)
+
 class GameWorld(val seed: Int) {
     val roadNetwork = RoadNetwork()
     val terrain = TerrainGenerator(seed, roadNetwork)
@@ -67,10 +87,11 @@ class GameWorld(val seed: Int) {
     val pois = ArrayList<PointOfInterest>(9)
     val buildingFootprints = ArrayList<CityBlockFootprint>(64)
     val pitchedRoofs = ArrayList<PitchedRoofSpec>(48)
+    val detailProps = ArrayList<WorldDetailProp>(220)
     val streetLamps = ArrayList<FloatArray>(48) // x, y, z
-    val treeTrunks = ArrayList<InstancedProp>(600)
-    val treeCanopies = ArrayList<InstancedProp>(600)
-    val rocks = ArrayList<InstancedProp>(260)
+    val treeTrunks = ArrayList<InstancedProp>(640)
+    val treeCanopies = ArrayList<InstancedProp>(640)
+    val rocks = ArrayList<InstancedProp>(300)
     val grassTufts = ArrayList<InstancedProp>(950)
     val bushes = ArrayList<BushProp>(220)
     val crates = ArrayList<BreakableCrate>(140)
@@ -264,9 +285,12 @@ class GameWorld(val seed: Int) {
         // Scatter Assault Speedboats around island coastlines, Harbor/Mire Docks, and inland lakes
         spawnCoastalAndLakeSpeedboats(rng)
 
-        // Instanced Trees (~500) strictly outside Downtown Metro & paved road corridors
+        // Build weathered timber coastal piers & lake jetties extending into navigable water
+        buildCoastalPiers()
+
+        // Instanced Trees (~580) strictly outside Downtown Metro & paved road corridors
         var attempts = 0
-        while (treeTrunks.size < 500 && attempts < 2600) {
+        while (treeTrunks.size < 580 && attempts < 3200) {
             attempts++
             val tx = (rng.nextFloat() * 2f - 1f) * 860f
             val tz = (rng.nextFloat() * 2f - 1f) * 860f
@@ -300,9 +324,9 @@ class GameWorld(val seed: Int) {
             )
         }
 
-        // Instanced Rocks (~220) outside roads & downtown
+        // Instanced Rocks (~270) outside roads & downtown
         attempts = 0
-        while (rocks.size < 220 && attempts < 1200) {
+        while (rocks.size < 270 && attempts < 1600) {
             attempts++
             val rx = (rng.nextFloat() * 2f - 1f) * 860f
             val rz = (rng.nextFloat() * 2f - 1f) * 860f
@@ -593,6 +617,82 @@ class GameWorld(val seed: Int) {
         }
     }
 
+    /** Builds weathered wooden coastal piers & lake jetties with timber pilings and walkable dock planks. */
+    private fun buildCoastalPiers() {
+        // Place coastal piers along 6 strategic bay headings (Harbor Docks NW, Mire Docks SW, East, North, South, NE)
+        val pierHeadings = floatArrayOf(
+            -2.42f, // Harbor Docks NW bay
+            2.38f,  // Mire Docks SW bay
+            -0.55f, // NE cove near Fort Apex
+            0.78f,  // SE desert coast
+            1.65f,  // Southern bay
+            -1.48f  // Northern alpine cove
+        )
+        val dockWoodRgb = floatArrayOf(0.42f, 0.31f, 0.21f)
+        for (ang in pierHeadings) {
+            val dirX = cos(ang)
+            val dirZ = sin(ang)
+            // Walk outward from 520m to locate exact shoreline transition
+            var r = 520f
+            while (r <= 890f) {
+                val sx = dirX * r
+                val sz = dirZ * r
+                val h = terrain.getHeight(sx, sz)
+                if (h <= WorldConfig.WATER_LEVEL + 0.35f) {
+                    val dockY = WorldConfig.WATER_LEVEL + 0.92f
+                    val yaw = atan2(dirX, dirZ)
+                    val pierLength = 22f
+                    val pierWidth = 4.2f
+                    // Walkable timber deck starting slightly onshore and projecting out into the bay
+                    val startR = r - 5f
+                    val midR = startR + pierLength * 0.5f
+                    val mx = dirX * midR
+                    val mz = dirZ * midR
+                    detailProps.add(WorldDetailProp(mx, dockY, mz, pierWidth, 0.28f, pierLength, yaw, kind = 4))
+                    // Walkable AABB segments along pier so player can run out onto the dock
+                    val segs = 4
+                    val segLen = pierLength / segs
+                    for (s in 0 until segs) {
+                        val sr = startR + (s + 0.5f) * segLen
+                        val px = dirX * sr
+                        val pz = dirZ * sr
+                        spatialGrid.add(
+                            WorldAabb(
+                                nextColliderId++,
+                                px - 2.2f, dockY - 0.28f, pz - 2.2f,
+                                px + 2.2f, dockY + 0.14f, pz + 2.2f,
+                                ColliderKind.BUILDING_FLOOR,
+                                dockWoodRgb,
+                                materialId = MaterialIds.MAT_WOOD_CRATE
+                            )
+                        )
+                    }
+                    // Heavy timber support pilings + mooring bollards on both sides of the pier
+                    val perpX = -dirZ
+                    val perpZ = dirX
+                    for (pIdx in 0..4) {
+                        val pr = startR + 1.5f + pIdx * ((pierLength - 3f) / 4f)
+                        for (side in floatArrayOf(-1.82f, 1.82f)) {
+                            val px = dirX * pr + perpX * side
+                            val pz = dirZ * pr + perpZ * side
+                            val bedY = terrain.getHeight(px, pz).coerceAtMost(WorldConfig.WATER_LEVEL - 1.2f)
+                            val postH = (dockY + 0.72f) - bedY
+                            detailProps.add(
+                                WorldDetailProp(
+                                    px, bedY + postH * 0.5f, pz,
+                                    0.32f, postH, 0.32f,
+                                    0f, kind = 5
+                                )
+                            )
+                        }
+                    }
+                    break
+                }
+                r += 7f
+            }
+        }
+    }
+
     private fun pickVehicleColor(type: VehicleType, military: Boolean, rng: Random): FloatArray = when (type) {
         VehicleType.BUGGY -> when {
             military -> floatArrayOf(0.32f, 0.37f, 0.24f) // Recon olive buggy
@@ -725,7 +825,7 @@ class GameWorld(val seed: Int) {
             curFloorY = nextTop
         }
 
-        // Rooftop: gabled pitched shingle roof for outskirts houses/barns, or sniper parapet + HVAC + antenna for Downtown & Military
+        // Rooftop: gabled pitched shingle roof + brick chimney for outskirts houses/barns, or sniper parapet + 3D HVAC + penthouse + blinking aviation mast for Downtown & Military
         if (addPitchedRoof) {
             val biome = terrain.getBiome(cx, cz)
             val roofH = if (w > 16f) 3.4f else 2.55f
@@ -736,6 +836,13 @@ class GameWorld(val seed: Int) {
                 else -> Triple(0.36f, 0.26f, 0.22f) // Rustic weathered brown-charcoal shingle
             }
             pitchedRoofs.add(PitchedRoofSpec(cx, curFloorY - 0.04f, cz, w + 1.15f, roofH, d + 1.15f, rr, rg, rb))
+            // Realistic masonry brick chimney rising cleanly through one roof slope (skip red barns)
+            if (wallMaterialId != MaterialIds.MAT_WOOD_CRATE) {
+                val chimX = cx + hw * 0.38f
+                val chimZ = cz - hd * 0.28f
+                val chimH = roofH + 1.35f
+                detailProps.add(WorldDetailProp(chimX, curFloorY + chimH * 0.5f, chimZ, 1.05f, chimH, 1.05f, 0f, kind = 3))
+            }
             // Keep extra loot inside the house so it is always reachable
             spawnRandomLoot(cx, groundTop + 0.35f, cz, highTier, rng)
         } else {
@@ -744,13 +851,30 @@ class GameWorld(val seed: Int) {
             spatialGrid.add(WorldAabb(nextColliderId++, cx - hw, curFloorY, cz - hd + 0.45f, cx - hw + 0.45f, curFloorY + 1.08f, cz + hd - 0.45f, ColliderKind.VAULTABLE_WALL, trimRgb, materialId = MaterialIds.MAT_CONCRETE))
             if (isDowntown) {
                 val hvacRgb = floatArrayOf(0.42f, 0.45f, 0.48f)
-                val darkSteel = floatArrayOf(0.24f, 0.26f, 0.29f)
-                // Twin commercial HVAC rooftop chiller units + stairwell bulkhead
-                spatialGrid.add(WorldAabb(nextColliderId++, cx - hw * 0.58f, curFloorY, cz - hd * 0.52f, cx - hw * 0.58f + 3.0f, curFloorY + 1.65f, cz - hd * 0.52f + 2.3f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
-                spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.22f, curFloorY, cz - hd * 0.50f, cx + hw * 0.22f + 2.2f, curFloorY + 1.35f, cz - hd * 0.50f + 1.9f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
-                // Tall rooftop steel radio antenna / lightning spire on taller towers
+                // Twin commercial HVAC rooftop chiller units with 3D exhaust fan shrouds
+                val h1x = cx - hw * 0.50f; val h1z = cz - hd * 0.46f
+                spatialGrid.add(WorldAabb(nextColliderId++, h1x - 1.5f, curFloorY, h1z - 1.15f, h1x + 1.5f, curFloorY + 1.55f, h1z + 1.15f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+                detailProps.add(WorldDetailProp(h1x, curFloorY + 1.55f, h1z, 3.0f, 0.32f, 2.3f, 0f, kind = 0))
+
+                val h2x = cx + hw * 0.32f; val h2z = cz - hd * 0.44f
+                spatialGrid.add(WorldAabb(nextColliderId++, h2x - 1.1f, curFloorY, h2z - 0.95f, h2x + 1.1f, curFloorY + 1.30f, h2z + 0.95f, ColliderKind.BUILDING_WALL, hvacRgb, materialId = MaterialIds.MAT_GUNMETAL))
+                detailProps.add(WorldDetailProp(h2x, curFloorY + 1.30f, h2z, 2.2f, 0.28f, 1.9f, 0f, kind = 0))
+
+                // Rooftop elevator stairwell penthouse on larger downtown structures
+                if (w >= 20f) {
+                    val px = cx - hw * 0.16f; val pz = cz + hd * 0.44f
+                    detailProps.add(WorldDetailProp(px, curFloorY + 1.65f, pz, 4.6f, 3.3f, 3.8f, 0f, kind = 1))
+                }
+                // Tall steel aviation radio mast with pulsing HDR red warning beacon on multi-story towers
                 if (floors >= 2) {
-                    spatialGrid.add(WorldAabb(nextColliderId++, cx + hw * 0.62f, curFloorY, cz + hd * 0.55f, cx + hw * 0.62f + 0.28f, curFloorY + 5.8f, cz + hd * 0.55f + 0.28f, ColliderKind.BUILDING_WALL, darkSteel, materialId = MaterialIds.MAT_GUNMETAL))
+                    val mastH = if (floors >= 4) 11.5f else 6.8f
+                    detailProps.add(WorldDetailProp(cx + hw * 0.60f, curFloorY, cz + hd * 0.52f, 0.36f, mastH, 0.36f, 0f, kind = 2))
+                }
+            } else {
+                // Military bunker / Fort Apex rooftop communications mast & HVAC chiller
+                detailProps.add(WorldDetailProp(cx - hw * 0.42f, curFloorY + 0.72f, cz - hd * 0.40f, 2.4f, 1.45f, 1.8f, 0f, kind = 0))
+                if (floors >= 2 || w >= 19f) {
+                    detailProps.add(WorldDetailProp(cx + hw * 0.52f, curFloorY, cz + hd * 0.45f, 0.34f, 7.6f, 0.34f, 0f, kind = 2))
                 }
             }
             spawnRandomLoot(cx, curFloorY + 0.35f, cz, highTier, rng)

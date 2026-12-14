@@ -326,10 +326,11 @@ object MeshFactory {
     }
 
     /**
-     * SCULPTED REALISTIC HUMAN HEAD MESH (Brow ridge, eye sockets, nose, cheekbones, jaw & chin!).
+     * SCULPTED HIGH-RES REALISTIC HUMAN HEAD MESH (32x40: brow arch, deep eye orbits, nose bridge & wings,
+     * philtrum, upper/lower lips, sculpted cheekbones, angular masculine jaw, chin & occipital curve).
      * UV: u = 0.50 is exact front nose (+Z), v = 0.0 is crown, v = 0.485 is eyes, v = 1.0 is neck base.
      */
-    fun createHumanHeadMesh(stacks: Int = 26, slices: Int = 32): GpuMesh {
+    fun createHumanHeadMesh(stacks: Int = 32, slices: Int = 40): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         fun gauss(x: Float, mu: Float, sig: Float): Float {
@@ -347,47 +348,63 @@ object MeshFactory {
                 val stSin = sin(theta)
                 val ct = cos(theta)
 
-                // Base masculine cranial silhouette (slightly narrower temples, fuller back cranium, tapered jaw)
-                var rx = 0.84f
+                // Realistic cranial proportions (narrowed temples, occipital rear dome, strong lower jaw)
+                var rx = 0.83f
                 var rz = 0.96f
-                // Taper lower face into strong sculpted jawline & chin
-                if (v > 0.54f) {
-                    val jawT = ((v - 0.54f) / 0.46f).coerceIn(0f, 1f)
-                    rx *= (1f - 0.24f * jawT)
-                    // Angular masculine jaw corner near theta = ±0.95 rad
-                    rx += 0.06f * gauss(v, 0.72f, 0.09f) * gauss(abs(theta), 1.05f, 0.45f)
+                // Subtle temple concavity (v ~ 0.36..0.48, theta ~ ±1.1)
+                rx -= 0.045f * gauss(v, 0.42f, 0.08f) * gauss(abs(theta), 1.05f, 0.32f)
+                // Taper lower face into defined masculine jaw & chin
+                if (v > 0.52f) {
+                    val jawT = ((v - 0.52f) / 0.48f).coerceIn(0f, 1f)
+                    rx *= (1f - 0.28f * jawT)
+                    // Mandible jaw angle near theta = ±1.05 rad
+                    rx += 0.075f * gauss(v, 0.72f, 0.085f) * gauss(abs(theta), 1.02f, 0.36f)
                 }
-                // Back cranium occipital fullness
+                // Occipital rear cranium fullness & nape taper
                 if (ct < 0f) {
-                    rz += 0.08f * gauss(v, 0.42f, 0.22f) * (-ct)
+                    rz += 0.095f * gauss(v, 0.40f, 0.21f) * (-ct)
+                    if (v > 0.72f) rz -= 0.14f * ((v - 0.72f) / 0.28f) * (-ct)
                 }
 
                 var x = stSin * rBase * rx
                 var y = yBase
                 var z = ct * rBase * rz
 
-                // Front facial sculptural relief (only around front hemisphere)
+                // Front facial sculptural relief
                 val frontMask = max(0f, ct)
-                if (frontMask > 0.05f) {
-                    // Prominent Brow Ridge (v ~ 0.41)
-                    z += 0.042f * gauss(v, 0.41f, 0.048f) * gauss(theta, 0f, 0.52f)
-                    // Recessed Eye Sockets (left & right of nose at v ~ 0.485)
-                    val eyeIndent = (gauss(theta, -0.34f, 0.16f) + gauss(theta, 0.34f, 0.16f)) * gauss(v, 0.485f, 0.052f)
-                    z -= 0.045f * eyeIndent
-                    // Sculpted Nose Bridge & Nose Tip (v ~ 0.45..0.58, theta ~ 0)
-                    val noseBridge = gauss(theta, 0f, 0.105f) * gauss(v, 0.525f, 0.068f)
-                    val noseTip = gauss(theta, 0f, 0.095f) * gauss(v, 0.570f, 0.032f)
-                    z += 0.072f * noseBridge + 0.048f * noseTip
-                    // Defined Cheekbones (v ~ 0.57, theta ~ ±0.56)
-                    val cheeks = (gauss(theta, -0.58f, 0.22f) + gauss(theta, 0.58f, 0.22f)) * gauss(v, 0.57f, 0.075f)
-                    z += 0.032f * cheeks
-                    x += (if (theta >= 0f) 1f else -1f) * 0.018f * cheeks
-                    // Upper & Lower Lips protrusion (v ~ 0.66)
-                    z += 0.030f * gauss(theta, 0f, 0.22f) * gauss(v, 0.665f, 0.034f)
-                    // Strong Masculine Chin (v ~ 0.78)
-                    val chin = gauss(theta, 0f, 0.28f) * gauss(v, 0.785f, 0.068f)
-                    z += 0.055f * chin
-                    y -= 0.025f * chin
+                if (frontMask > 0.04f) {
+                    // Sculpted Brow Ridge & Glabella (v ~ 0.405)
+                    val browArch = gauss(v, 0.405f, 0.042f) * gauss(theta, 0f, 0.56f)
+                    z += 0.048f * browArch
+                    // Deep Recessed Eye Orbits (left & right of nose bridge at v ~ 0.485)
+                    val eyeIndent = (gauss(theta, -0.33f, 0.145f) + gauss(theta, 0.33f, 0.145f)) * gauss(v, 0.485f, 0.048f)
+                    z -= 0.056f * eyeIndent
+                    // Slight Eyeball Convexity inside socket center
+                    val eyeBall = (gauss(theta, -0.33f, 0.075f) + gauss(theta, 0.33f, 0.075f)) * gauss(v, 0.488f, 0.025f)
+                    z += 0.022f * eyeBall
+                    // Defined Nose Bridge, Nose Tip & Nostril Wings (alae)
+                    val noseBridge = gauss(theta, 0f, 0.085f) * gauss(v, 0.515f, 0.064f)
+                    val noseTip = gauss(theta, 0f, 0.078f) * gauss(v, 0.574f, 0.028f)
+                    val noseWings = (gauss(theta, -0.105f, 0.045f) + gauss(theta, 0.105f, 0.045f)) * gauss(v, 0.578f, 0.022f)
+                    z += 0.078f * noseBridge + 0.058f * noseTip + 0.024f * noseWings
+                    y -= 0.012f * noseTip
+                    // High Defined Zygomatic Cheekbones (v ~ 0.56, theta ~ ±0.56)
+                    val cheeks = (gauss(theta, -0.56f, 0.20f) + gauss(theta, 0.56f, 0.20f)) * gauss(v, 0.565f, 0.068f)
+                    z += 0.038f * cheeks
+                    x += (if (theta >= 0f) 1f else -1f) * 0.022f * cheeks
+                    // Subtle Hollow Beneath Cheekbones (sculpted athletic face)
+                    val cheekHollow = (gauss(theta, -0.56f, 0.18f) + gauss(theta, 0.56f, 0.18f)) * gauss(v, 0.68f, 0.065f)
+                    z -= 0.018f * cheekHollow
+                    // Upper & Lower Lip Protrusion + Subtle Mouth Seam Indentation
+                    val upperLip = gauss(theta, 0f, 0.19f) * gauss(v, 0.650f, 0.020f)
+                    val lowerLip = gauss(theta, 0f, 0.17f) * gauss(v, 0.682f, 0.022f)
+                    val mouthSeam = gauss(theta, 0f, 0.19f) * gauss(v, 0.666f, 0.009f)
+                    z += 0.034f * upperLip + 0.030f * lowerLip - 0.016f * mouthSeam
+                    // Strong Masculine Chin + Mentolabial Crease
+                    val chinCrease = gauss(theta, 0f, 0.18f) * gauss(v, 0.720f, 0.022f)
+                    val chin = gauss(theta, 0f, 0.25f) * gauss(v, 0.785f, 0.062f)
+                    z += 0.062f * chin - 0.014f * chinCrease
+                    y -= 0.028f * chin
                 }
                 verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
             }
@@ -453,20 +470,24 @@ object MeshFactory {
     }
 
     /**
-     * SCULPTED ATHLETIC HUMAN TORSO (Sloping trapezius, broad chest/pectorals, V-taper waist!).
-     * UV: u = 0.50 is exact front center shirt placket (+Z), v = 0 is collar, v = 1 is tucked waist.
+     * SCULPTED HIGH-RES ATHLETIC HUMAN TORSO (32 slices, 11 anatomical rings:
+     * clavicles, sloping trapezius, sculpted pectorals, broad lats V-taper, dorsal spine groove & jacket waist folds).
+     * UV: u = 0.50 is exact front center jacket placket (+Z), v = 0 is collar, v = 1 is tucked waist.
      */
-    fun createHumanTorsoMesh(slices: Int = 26): GpuMesh {
-        // Profile rows: (y, halfWidthX, halfDepthZ, frontChestBulge, backSpineCurve, vCoord)
+    fun createHumanTorsoMesh(slices: Int = 32): GpuMesh {
+        // Profile rows: (y, halfWidthX, halfDepthZ, frontChestBulge, backSpineDepth, vCoord)
         val profile = arrayOf(
-            floatArrayOf(0.54f, 0.18f, 0.16f, 0.00f, 0.00f, 0.00f), // Collar neck ring
-            floatArrayOf(0.45f, 0.34f, 0.21f, 0.01f, -0.01f, 0.10f), // Trapezius slope!
-            floatArrayOf(0.35f, 0.52f, 0.27f, 0.04f, -0.02f, 0.22f), // Broad shoulder line
-            floatArrayOf(0.18f, 0.50f, 0.30f, 0.06f, -0.03f, 0.40f), // Sculpted pectoral chest
-            floatArrayOf(-0.04f, 0.43f, 0.26f, 0.02f, -0.01f, 0.62f), // Ribcage taper
-            floatArrayOf(-0.26f, 0.38f, 0.24f, 0.00f, 0.01f, 0.82f), // Athletic waist
-            floatArrayOf(-0.46f, 0.41f, 0.26f, 0.01f, 0.00f, 0.96f), // Hip belt tuck
-            floatArrayOf(-0.52f, 0.36f, 0.22f, 0.00f, 0.00f, 1.00f)  // Closed lower tuck
+            floatArrayOf(0.55f, 0.165f, 0.150f, 0.000f,  0.000f, 0.00f), // Base of neck ring
+            floatArrayOf(0.49f, 0.280f, 0.185f, 0.008f, -0.012f, 0.07f), // Trapezius upper slope
+            floatArrayOf(0.41f, 0.440f, 0.235f, 0.025f, -0.024f, 0.16f), // Clavicle / shoulder line
+            floatArrayOf(0.31f, 0.515f, 0.275f, 0.055f, -0.032f, 0.27f), // Broad deltoid-chest peak
+            floatArrayOf(0.17f, 0.490f, 0.295f, 0.072f, -0.035f, 0.41f), // Lower pectoral & latissimus
+            floatArrayOf(0.03f, 0.445f, 0.268f, 0.038f, -0.022f, 0.55f), // Upper ribcage taper
+            floatArrayOf(-0.12f, 0.405f, 0.248f, 0.016f, -0.010f, 0.70f), // Mid-abdomen athletic taper
+            floatArrayOf(-0.27f, 0.378f, 0.238f, 0.005f,  0.006f, 0.83f), // Athletic waist
+            floatArrayOf(-0.40f, 0.402f, 0.255f, 0.012f,  0.008f, 0.92f), // Iliac crest / belt line
+            floatArrayOf(-0.49f, 0.415f, 0.258f, 0.008f,  0.004f, 0.97f), // Jacket hem flare
+            floatArrayOf(-0.54f, 0.335f, 0.205f, 0.000f,  0.000f, 1.00f)  // Closed lower tuck
         )
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
@@ -476,12 +497,25 @@ object MeshFactory {
                 val u = sl.toFloat() / slices
                 val theta = (u - 0.5f) * 2f * PI.toFloat() // 0 = +Z front
                 val stSin = sin(theta); val ct = cos(theta)
-                // Slight pectoral twin bulge on front chest
-                val pecSplit = if (ct > 0.2f) chest * (0.75f + 0.25f * abs(stSin)) * ct else 0f
-                // Subtle vertical shirt fold ripples near waist
-                val waistFold = if (v > 0.65f) sin(theta * 8f) * 0.008f else 0f
-                val x = stSin * (rx + waistFold)
-                val z = ct * (rz + waistFold) + pecSplit + if (ct < 0f) back * (-ct) else 0f
+                // Twin sculpted pectoral contour & sternum valley
+                val pecPair = if (ct > 0.15f) {
+                    val sideLobe = sin(abs(theta) * 2.2f).coerceIn(0f, 1f)
+                    chest * (0.68f + 0.36f * sideLobe) * ct
+                } else 0f
+                // Subtle dorsal spine furrow + shoulder blade (scapula) contour on upper back
+                val backSculpt = if (ct < -0.1f) {
+                    val backFactor = -ct
+                    val scapula = sin(abs(PI.toFloat() - abs(theta)) * 2.6f).coerceIn(0f, 1f)
+                    back * backFactor * (0.55f + 0.55f * scapula)
+                } else 0f
+                // Subtle organic combat-jacket cloth creases near waist & flanks
+                val clothFold = if (v > 0.50f && v < 0.96f) {
+                    sin(theta * 7f + v * 9f) * 0.009f + cos(theta * 11f - v * 6f) * 0.004f
+                } else 0f
+                // Slight natural lumbar S-curve along spine
+                val spineS = sin((v - 0.35f) * PI.toFloat()) * 0.020f
+                val x = stSin * (rx + clothFold)
+                val z = ct * (rz + clothFold) + pecPair + backSculpt + spineS
                 verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
             }
         }
@@ -503,45 +537,321 @@ object MeshFactory {
     }
 
     /**
-     * SCULPTED ANATOMICAL LIMB MESH (Pivot at TOP joint y=0, extends DOWN to y=-1.0!).
-     * Crucial for hierarchical bone chains: Shoulder->Elbow, Elbow->Wrist, Hip->Knee, Knee->Ankle!
+     * SCULPTED ANATOMICAL PELVIS & GLUTES MESH (eliminates boxy Minecraft hips!).
+     * Smoothly bridges waist belt down into athletic glutes and thigh hip sockets.
      */
-    fun createTaperedLimbMesh(
-        topRad: Float = 0.50f,
-        midBulgeRad: Float = 0.54f,
-        botRad: Float = 0.36f,
-        slices: Int = 16
-    ): GpuMesh {
-        // Profile from top hemisphere cap (y=+0.12) down to bottom hemisphere cap (y=-1.10)
+    fun createAnatomicalPelvisMesh(slices: Int = 24): GpuMesh {
         val profile = arrayOf(
-            floatArrayOf(0.11f, 0.001f, 0.00f),
-            floatArrayOf(0.08f, topRad * 0.72f, 0.05f),
-            floatArrayOf(0.00f, topRad, 0.12f),
-            floatArrayOf(-0.28f, midBulgeRad, 0.36f), // Quadricep / Calf / Bicep muscle peak
-            floatArrayOf(-0.62f, (midBulgeRad + botRad) * 0.48f, 0.65f),
-            floatArrayOf(-0.95f, botRad, 0.90f),
-            floatArrayOf(-1.05f, botRad * 0.68f, 0.96f),
-            floatArrayOf(-1.09f, 0.001f, 1.00f)
+            // y, halfX, halfZ, gluteBackBulge, frontSlope, v
+            floatArrayOf( 0.50f, 0.44f, 0.35f, 0.00f,  0.00f, 0.00f),
+            floatArrayOf( 0.32f, 0.49f, 0.40f, 0.03f,  0.01f, 0.22f),
+            floatArrayOf( 0.05f, 0.52f, 0.43f, 0.08f,  0.02f, 0.48f),
+            floatArrayOf(-0.22f, 0.50f, 0.41f, 0.11f, -0.01f, 0.72f),
+            floatArrayOf(-0.42f, 0.42f, 0.34f, 0.05f, -0.02f, 0.90f),
+            floatArrayOf(-0.52f, 0.20f, 0.18f, 0.00f,  0.00f, 1.00f)
         )
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         for (p in profile) {
-            val y = p[0]; val rad = p[1]; val v = p[2]
+            val y = p[0]; val rx = p[1]; val rz = p[2]; val glute = p[3]; val front = p[4]; val v = p[5]
             for (sl in 0..slices) {
                 val u = sl.toFloat() / slices
                 val theta = (u - 0.5f) * 2f * PI.toFloat()
-                val x = sin(theta) * rad
-                val z = cos(theta) * rad * 1.04f
+                val sx = sin(theta); val cz = cos(theta)
+                val backLobe = if (cz < 0f) {
+                    val twin = 0.65f + 0.35f * sin(abs(PI.toFloat() - abs(theta)) * 2.5f).coerceIn(0f, 1f)
+                    -glute * (-cz) * twin
+                } else front * cz
+                val fold = sin(theta * 6f + v * 5f) * 0.008f
+                val x = sx * (rx + fold)
+                val z = cz * (rz + fold) + backLobe
                 verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
             }
         }
         val ring = slices + 1
         for (r in 0 until profile.size - 1) {
             for (sl in 0 until slices) {
-                val a = r * ring + sl
-                val b = a + 1
-                val c = a + ring
-                val d = c + 1
+                val a = r * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * ERGONOMIC CONTOURED BALLISTIC PLATE CARRIER VEST MESH (Crye JPC / AVS silhouette!).
+     * Hugs the curved athletic chest, ribs, and upper back with chamfered SAPI plate bevels & tapered waist — ZERO blocky bricks!
+     */
+    fun createContouredPlateCarrierMesh(slices: Int = 28): GpuMesh {
+        val profile = arrayOf(
+            // y, halfX, halfZ, sapiPlateRelief, v
+            floatArrayOf( 0.52f, 0.34f, 0.28f, 0.00f, 0.00f), // Collar / upper chest chamfer
+            floatArrayOf( 0.42f, 0.43f, 0.35f, 0.05f, 0.12f), // Upper SAPI bevel
+            floatArrayOf( 0.22f, 0.48f, 0.39f, 0.08f, 0.34f), // Full armored chest & back plate
+            floatArrayOf(-0.04f, 0.47f, 0.38f, 0.07f, 0.58f), // Mid MOLLE carrier section
+            floatArrayOf(-0.30f, 0.45f, 0.36f, 0.05f, 0.80f), // Lower cummerbund & mag rig
+            floatArrayOf(-0.46f, 0.42f, 0.33f, 0.02f, 0.94f), // Tapered lower edge
+            floatArrayOf(-0.52f, 0.34f, 0.26f, 0.00f, 1.00f)  // Closed underside lip
+        )
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (p in profile) {
+            val y = p[0]; val rx = p[1]; val rz = p[2]; val sapi = p[3]; val v = p[4]
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val sx = sin(theta); val cz = cos(theta)
+                // Raised chamfered front & back ceramic SAPI armor plates (smoothly blended into curved cummerbund sides)
+                val absCos = abs(cz)
+                val plateMask = ((absCos - 0.48f) / 0.32f).coerceIn(0f, 1f)
+                val plateSmooth = plateMask * plateMask * (3f - 2f * plateMask)
+                // Slight horizontal MOLLE webbing micro-ridge relief
+                val molleRidge = if (v in 0.22f..0.84f) sin(v * 34f) * 0.006f * plateSmooth else 0f
+                val x = sx * rx
+                val z = cz * (rz + sapi * plateSmooth + molleRidge)
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (r in 0 until profile.size - 1) {
+            for (sl in 0 until slices) {
+                val a = r * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED ORGANIC MILITARY ASSAULT RUCKSACK (replaces boxy Minecraft cube on player's back!).
+     * Curved contoured backpad, domed top storm-flap hood, organically stuffed canvas body & side compression contours.
+     */
+    fun createSculptedBackpackMesh(stacks: Int = 14, slices: Int = 24): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks // 0 = top dome .. 1 = bottom pack base
+            val phi = v * PI.toFloat()
+            val y = cos(phi) * 0.50f
+            val rSin = sin(phi)
+            // Organic rucksack profile: domed top hood, fuller lower cargo compartment, slightly narrower waist
+            val widthProf = 0.48f * (0.86f + 0.18f * sin(v * PI.toFloat()) + 0.08f * (v - 0.3f))
+            val depthProf = 0.48f * (0.82f + 0.26f * sin(v * PI.toFloat() * 0.92f))
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val sx = sin(theta); val cz = cos(theta)
+                // Flatter ergonomic mesh pad against soldier's back (+Z side) and fuller bulging gear face (-Z side)
+                val backFlatten = if (cz > 0f) 0.56f else 1.18f
+                // Subtle horizontal compression cinch indentation at mid-pack & storm-flap seam near top
+                val strapCinch = -0.032f * exp(-((v - 0.30f) * 14f) * ((v - 0.30f) * 14f)) -
+                    0.024f * exp(-((v - 0.66f) * 16f) * ((v - 0.66f) * 16f))
+                // Soft vertical side-pouch swell on left & right flanks
+                val sideLobe = if (v in 0.35f..0.82f) (sx * sx) * 0.045f else 0f
+                val x = sx * rSin * (widthProf + sideLobe + strapCinch)
+                val z = cz * rSin * (depthProf * backFlatten + strapCinch)
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED ANATOMICAL COMBAT BOOT MESH (contoured ankle collar, sloped laced vamp, rounded toe box, heel & lug sole).
+     * Normalized coordinates: y in [0..1] (0 = flat outsole bottom, 1 = top of boot shaft), +Z = toe forward.
+     */
+    fun createAnatomicalBootMesh(slices: Int = 20): GpuMesh {
+        // Vertical rings from flat rubber sole (y=0) up to padded ankle cuff (y=1)
+        // (y, zCenter, halfWidthX, halfLengthZ, toeRoundness)
+        val profile = arrayOf(
+            floatArrayOf(0.00f,  0.04f, 0.44f, 0.96f, 0.00f), // Sole bottom flat contact
+            floatArrayOf(0.11f,  0.04f, 0.47f, 1.00f, 0.02f), // Heavy lugged outsole edge
+            floatArrayOf(0.22f,  0.05f, 0.43f, 0.94f, 0.04f), // Welt / lower leather vamp
+            floatArrayOf(0.38f,  0.01f, 0.40f, 0.80f, 0.05f), // Rounded toe-box crown & heel counter
+            floatArrayOf(0.54f, -0.14f, 0.37f, 0.56f, 0.03f), // Sloped instep / laced tongue
+            floatArrayOf(0.72f, -0.22f, 0.35f, 0.44f, 0.01f), // Contoured ankle collar
+            floatArrayOf(0.92f, -0.23f, 0.38f, 0.46f, 0.00f), // Padded upper boot cuff
+            floatArrayOf(1.00f, -0.23f, 0.24f, 0.30f, 0.00f)  // Closed top rim
+        )
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (pi in profile.indices) {
+            val p = profile[pi]
+            val y = p[0]; val zc = p[1]; val rx = p[2]; val rz = p[3]
+            val v = 1f - pi.toFloat() / (profile.size - 1)
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val sx = sin(theta); val cz = cos(theta)
+                // Tapered realistic forefoot (slightly narrower at toe tip, slight arch pinch mid-foot)
+                val toeTaper = if (cz > 0.25f) (1f - 0.14f * cz) else 1f
+                val soleRidge = if (pi == 1) sin(theta * 14f) * 0.018f else 0f
+                val x = sx * (rx * toeTaper + soleRidge)
+                val z = zc + cz * (rz + soleRidge)
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (r in 0 until profile.size - 1) {
+            for (sl in 0 until slices) {
+                val a = r * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
+                idx.add(a); idx.add(b); idx.add(c)
+                idx.add(b); idx.add(d); idx.add(c)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED ANATOMICAL GLOVED HAND MESH (tapered palm, curled gripping fingers, knuckle ridge & opposing thumb).
+     */
+    fun createSculptedHandMesh(stacks: Int = 10, slices: Int = 16): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks
+            val phi = v * PI.toFloat()
+            val y = cos(phi) * 0.50f
+            val rSin = sin(phi)
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val sx = sin(theta); val cz = cos(theta)
+                // Tapered wrist->palm->curled fingers silhouette + carbon knuckle guard bump + thumb bulge
+                val knuckle = if (cz > 0.2f && v in 0.35f..0.65f) 0.08f * cz else 0f
+                val thumbLobe = if (sx > 0.3f && v in 0.42f..0.78f) 0.14f * sx else 0f
+                val fingerCurl = if (v > 0.62f) -0.10f * (v - 0.62f) else 0f
+                val x = sx * rSin * 0.44f + thumbLobe * 0.32f
+                val z = cz * rSin * (0.34f + knuckle) + fingerCurl
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * CURVED ERGONOMIC BALLISTIC ARMOR SHELL (for hardshell kneepads & curved deltoid shoulder pauldrons!).
+     * Wraps organically around joints instead of protruding as flat cubes.
+     */
+    fun createCurvedArmorPadMesh(stacks: Int = 8, slices: Int = 14): GpuMesh {
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (st in 0..stacks) {
+            val v = st.toFloat() / stacks
+            val y = 0.50f - v
+            val taperX = 0.72f + 0.28f * sin(v * PI.toFloat())
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * PI.toFloat() * 1.10f // curved wraparound arc
+                val arch = cos(theta)
+                val x = sin(theta) * 0.52f * taperX
+                val z = (arch - 0.35f) * 0.48f + 0.10f * sin(v * PI.toFloat())
+                verts.addAll(listOf(x, y, z, 0f, 0f, 1f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        val vArr = verts.toFloatArray()
+        val iArr = idx.toIntArray()
+        computeSmoothNormals(vArr, iArr)
+        return uploadInterleaved(vArr, iArr)
+    }
+
+    /**
+     * SCULPTED ANATOMICAL MUSCULAR LIMB MESH (Pivot at TOP joint y=0, extends DOWN to y=-1.0!).
+     * Supports asymmetric anterior/posterior anatomical muscle bulges (quadriceps, gastrocnemius calf, bicep/forearm)
+     * plus realistic cloth sleeve/trouser folds.
+     */
+    fun createTaperedLimbMesh(
+        topRad: Float = 0.50f,
+        midBulgeRad: Float = 0.54f,
+        botRad: Float = 0.36f,
+        slices: Int = 20,
+        musclePeakV: Float = 0.34f,
+        posteriorBulge: Float = 0.04f,
+        clothFolds: Boolean = true
+    ): GpuMesh {
+        // 10 anatomical rings from smooth spherical joint cap down to lower joint taper
+        val tPeak = musclePeakV.coerceIn(0.22f, 0.50f)
+        val profile = arrayOf(
+            floatArrayOf( 0.11f, 0.001f, 0.00f, 0.00f),
+            floatArrayOf( 0.07f, topRad * 0.74f, 0.05f, 0.00f),
+            floatArrayOf( 0.00f, topRad, 0.12f, 0.01f),
+            floatArrayOf(-0.14f, topRad * 0.52f + midBulgeRad * 0.48f, 0.22f, 0.02f),
+            floatArrayOf(-tPeak, midBulgeRad, 0.38f, posteriorBulge), // Peak quadricep / gastrocnemius / bicep muscle
+            floatArrayOf(-0.56f, midBulgeRad * 0.58f + botRad * 0.42f, 0.58f, posteriorBulge * 0.45f),
+            floatArrayOf(-0.78f, midBulgeRad * 0.22f + botRad * 0.78f, 0.76f, 0.01f), // Tendon / lower trouser taper
+            floatArrayOf(-0.96f, botRad, 0.90f, 0.00f),
+            floatArrayOf(-1.05f, botRad * 0.68f, 0.96f, 0.00f),
+            floatArrayOf(-1.09f, 0.001f, 1.00f, 0.00f)
+        )
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Int>()
+        for (p in profile) {
+            val y = p[0]; val rad = p[1]; val v = p[2]; val backCurve = p[3]
+            for (sl in 0..slices) {
+                val u = sl.toFloat() / slices
+                val theta = (u - 0.5f) * 2f * PI.toFloat()
+                val sx = sin(theta); val cz = cos(theta)
+                val wrinkle = if (clothFolds && v in 0.16f..0.88f) {
+                    (sin(theta * 5f + v * 11f) * 0.018f + cos(v * 18f) * 0.012f) * rad
+                } else 0f
+                val asymZ = if (cz < 0f) -backCurve * (-cz) else backCurve * 0.35f * cz
+                val x = sx * (rad + wrinkle)
+                val z = cz * (rad * 1.06f + wrinkle) + asymZ
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+            }
+        }
+        val ring = slices + 1
+        for (r in 0 until profile.size - 1) {
+            for (sl in 0 until slices) {
+                val a = r * ring + sl; val b = a + 1
+                val c = a + ring; val d = c + 1
                 idx.add(a); idx.add(c); idx.add(b)
                 idx.add(b); idx.add(c); idx.add(d)
             }
@@ -922,38 +1232,46 @@ object MeshFactory {
         return uploadInterleaved(vArr, iArr)
     }
 
-    /** Multi-tiered organic woodland tree canopy with deeply sculpted drooping boughs & outward CCW normals. */
-    fun createRealisticCanopyMesh(sides: Int = 14): GpuMesh {
+    /** Multi-tiered organic woodland pine canopy with 6 irregular drooping bough tiers & baked core-to-tip ambient occlusion! */
+    fun createRealisticCanopyMesh(sides: Int = 16): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         val tiers = arrayOf(
             // yBottom, yTop, baseRadius, topRadius, phaseOffset, lobes
-            floatArrayOf(-0.68f, -0.14f, 1.12f, 0.28f, 0.0f, 7f),
-            floatArrayOf(-0.34f,  0.16f, 0.96f, 0.24f, 1.1f, 6f),
-            floatArrayOf(-0.04f,  0.42f, 0.78f, 0.18f, 2.3f, 6f),
-            floatArrayOf( 0.22f,  0.64f, 0.56f, 0.11f, 0.7f, 5f),
-            floatArrayOf( 0.46f,  0.84f, 0.34f, 0.01f, 1.9f, 5f)
+            floatArrayOf(-0.74f, -0.20f, 1.18f, 0.30f, 0.0f, 8f),
+            floatArrayOf(-0.46f,  0.04f, 1.04f, 0.25f, 1.3f, 7f),
+            floatArrayOf(-0.18f,  0.28f, 0.88f, 0.20f, 2.5f, 7f),
+            floatArrayOf( 0.06f,  0.48f, 0.68f, 0.15f, 0.8f, 6f),
+            floatArrayOf( 0.28f,  0.68f, 0.48f, 0.09f, 2.0f, 5f),
+            floatArrayOf( 0.48f,  0.88f, 0.28f, 0.01f, 3.1f, 5f)
         )
         for (tier in tiers) {
             val yBot = tier[0]; val yTop = tier[1]
             val rBot = tier[2]; val rTop = tier[3]
             val ph = tier[4]; val lobes = tier[5]
             val baseStart = verts.size / 11
-            // 4 vertical rings per tier: tucked underside -> flared scalloped bough rim -> ruffled mid -> upper taper
-            val ringY = floatArrayOf(yBot + 0.06f, yBot, (yBot + yTop) * 0.52f, yTop)
-            val ringR = floatArrayOf(rBot * 0.36f, rBot, rBot * 0.66f, rTop)
+            // 4 vertical rings per tier: deep shaded inner underside -> jagged drooping outer needle tips -> ruffled mid -> upper crown
+            val ringY = floatArrayOf(yBot + 0.07f, yBot - 0.02f, (yBot + yTop) * 0.50f, yTop)
+            val ringR = floatArrayOf(rBot * 0.32f, rBot, rBot * 0.68f, rTop)
             for (ri in 0..3) {
                 for (sl in 0..sides) {
                     val u = sl.toFloat() / sides
                     val a = u * 2f * PI.toFloat()
                     val boughWave = if (ri == 1 || ri == 2) {
-                        1f + 0.24f * sin(a * lobes + ph) + 0.11f * cos(a * (lobes + 3f) - ph * 1.4f)
+                        1f + 0.28f * sin(a * lobes + ph) + 0.14f * cos(a * (lobes + 4f) - ph * 1.5f)
                     } else 1f
-                    val droop = if (ri == 1) -0.095f * (0.5f + 0.5f * sin(a * lobes + ph)) else 0f
+                    val droop = if (ri == 1) -0.12f * (0.5f + 0.5f * sin(a * lobes + ph)) else 0f
                     val r = ringR[ri] * boughWave
                     val x = cos(a) * r
                     val z = sin(a) * r
-                    verts.addAll(listOf(x, ringY[ri] + droop, z, 0f, 1f, 0f, 1f, 1f, 1f, u, ri / 3f))
+                    // Baked core-to-tip ambient occlusion in vertex color (shaded interior boughs, brighter sunlit outer needles)
+                    val ao = when (ri) {
+                        0 -> 0.52f
+                        1 -> 0.86f + 0.14f * (boughWave - 0.8f).coerceIn(0f, 1f)
+                        2 -> 0.96f
+                        else -> 1.06f
+                    }
+                    verts.addAll(listOf(x, ringY[ri] + droop, z, 0f, 1f, 0f, ao, ao, ao, u, ri / 3f))
                 }
             }
             val stride = sides + 1
@@ -963,7 +1281,6 @@ object MeshFactory {
                     val b = a + 1
                     val c = a + stride
                     val d = c + 1
-                    // Outward CCW winding so front faces are rendered & lit properly!
                     idx.add(a); idx.add(c); idx.add(b)
                     idx.add(b); idx.add(c); idx.add(d)
                 }
@@ -975,8 +1292,8 @@ object MeshFactory {
         return uploadInterleaved(vArr, iArr)
     }
 
-    /** Sculpted craggy faceted granite boulder mesh with natural ledges and stratified ridges. */
-    fun createCraggyRockMesh(stacks: Int = 8, slices: Int = 11): GpuMesh {
+    /** Sculpted high-detail craggy stratified granite boulder mesh (12x16) with natural rock ledges & baked crevice AO. */
+    fun createCraggyRockMesh(stacks: Int = 12, slices: Int = 16): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
         for (st in 0..stacks) {
@@ -989,15 +1306,17 @@ object MeshFactory {
                 val theta = u * 2f * PI.toFloat()
                 val nx = sin(theta) * sinP
                 val nz = cos(theta) * sinP
-                // Layered deterministic granite crag displacement
-                val crag1 = sin(nx * 4.3f + ny * 2.9f) * cos(nz * 3.7f - ny * 2.1f) * 0.14f
-                val crag2 = sin(nx * 7.8f - nz * 6.4f + ny * 5.2f) * 0.06f
-                val flatBase = if (ny < -0.35f) 0.72f else 1.0f
-                val rad = (0.48f + crag1 + crag2) * flatBase
-                val x = nx * rad * 1.12f
-                val y = ny * rad * 0.88f
-                val z = nz * rad * 1.04f
-                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, 1f, 1f, 1f, u, v))
+                // Multi-octave angular granite crag & sedimentary shelf displacement
+                val crag1 = sin(nx * 4.3f + ny * 2.9f) * cos(nz * 3.7f - ny * 2.1f) * 0.15f
+                val crag2 = sin(nx * 8.4f - nz * 7.2f + ny * 5.8f) * 0.065f
+                val shelf = sin(ny * 10.5f + nx * 2.1f) * 0.032f
+                val flatBase = if (ny < -0.35f) 0.70f else 1.0f
+                val rad = (0.48f + crag1 + crag2 + shelf) * flatBase
+                val x = nx * rad * 1.15f
+                val y = ny * rad * 0.86f
+                val z = nz * rad * 1.06f
+                val shade = (0.78f + (crag1 + crag2) * 1.15f).coerceIn(0.62f, 1.12f)
+                verts.addAll(listOf(x, y, z, 0f, 1f, 0f, shade, shade, shade, u, v))
             }
         }
         val ring = slices + 1
@@ -1160,36 +1479,35 @@ object MeshFactory {
         return uploadInterleaved(verts.toFloatArray(), idx.toIntArray())
     }
 
-    /** Lush 9-blade arching 3D wild meadow grass clump (y=0 base .. y=1 tapered tips for shader wind sway). */
+    /** Lush 13-blade arching 3D wild meadow grass clump (y=0 base .. y=1 tapered tips for shader wind sway). */
     fun createGrassTuftMesh(): GpuMesh {
         val verts = ArrayList<Float>()
         val idx = ArrayList<Int>()
-        val blades = 9
+        val blades = 13
         for (b in 0 until blades) {
-            val ang = (b.toFloat() / blades) * 2f * PI.toFloat() + (b % 3) * 0.22f
+            val ang = (b.toFloat() / blades) * 2f * PI.toFloat() + (b % 3) * 0.19f
             val ca = cos(ang); val sa = sin(ang)
-            val lean = 0.24f + (b % 3) * 0.12f
-            val halfW = 0.11f + (b % 2) * 0.03f
-            val h = 0.65f + (b % 4) * 0.13f
-            val radOff = if (b < 3) 0.08f else 0.26f
+            val lean = 0.24f + (b % 4) * 0.11f
+            val halfW = 0.095f + (b % 2) * 0.028f
+            val h = 0.58f + (b % 5) * 0.115f
+            val radOff = if (b < 4) 0.07f else 0.27f
             val ox = ca * radOff
             val oz = sa * radOff
 
             val base = verts.size / 11
-            // Blade oriented tangentially around clump center, arching gracefully outward
             val rx = -sa; val rz = ca
             val p0x = ox - rx * halfW; val p0z = oz - rz * halfW
             val p1x = ox + rx * halfW; val p1z = oz + rz * halfW
-            val mx = ox + ca * lean * 0.42f; val mz = oz + sa * lean * 0.42f
-            val p2x = mx - rx * halfW * 0.56f; val p2z = mz - rz * halfW * 0.56f
-            val p3x = mx + rx * halfW * 0.56f; val p3z = mz + rz * halfW * 0.56f
+            val mx = ox + ca * lean * 0.44f; val mz = oz + sa * lean * 0.44f
+            val p2x = mx - rx * halfW * 0.54f; val p2z = mz - rz * halfW * 0.54f
+            val p3x = mx + rx * halfW * 0.54f; val p3z = mz + rz * halfW * 0.54f
             val tx = ox + ca * lean; val tz = oz + sa * lean
 
             val nx = ca * 0.22f; val ny = 0.96f; val nz = sa * 0.22f
             verts.addAll(listOf(p0x, 0f, p0z, nx, ny, nz, 1f, 1f, 1f, 0f, 1f))
             verts.addAll(listOf(p1x, 0f, p1z, nx, ny, nz, 1f, 1f, 1f, 1f, 1f))
-            verts.addAll(listOf(p2x, h * 0.54f, p2z, nx, ny, nz, 1f, 1f, 1f, 0.2f, 0.5f))
-            verts.addAll(listOf(p3x, h * 0.54f, p3z, nx, ny, nz, 1f, 1f, 1f, 0.8f, 0.5f))
+            verts.addAll(listOf(p2x, h * 0.56f, p2z, nx, ny, nz, 1f, 1f, 1f, 0.2f, 0.5f))
+            verts.addAll(listOf(p3x, h * 0.56f, p3z, nx, ny, nz, 1f, 1f, 1f, 0.8f, 0.5f))
             verts.addAll(listOf(tx, h, tz, nx, ny, nz, 1f, 1f, 1f, 0.5f, 0f))
 
             idx.add(base); idx.add(base + 1); idx.add(base + 2)

@@ -75,7 +75,7 @@ class ZoneZeroRenderer(
     private var treeCanopyInstVbo = 0
     private var rockInstVbo = 0
     private var grassInstVbo = 0
-    private val maxInstances = 1100
+    private val maxInstances = 2000
     private val instanceFloatArray = FloatArray(maxInstances * 10)
     private val instanceBuf: FloatBuffer =
         ByteBuffer.allocateDirect(maxInstances * 10 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -135,9 +135,9 @@ class ZoneZeroRenderer(
             cubeMesh = soldierMeshes.cube
             sphereMesh = soldierMeshes.sphere
             limbMesh = soldierMeshes.cylinder
-            treeTrunkMesh = MeshFactory.createTreeTrunkMesh(10, 6)
-            treeCanopyMesh = MeshFactory.createRealisticCanopyMesh(12)
-            rockMesh = MeshFactory.createCraggyRockMesh(8, 11)
+            treeTrunkMesh = MeshFactory.createTreeTrunkMesh(12, 7)
+            treeCanopyMesh = MeshFactory.createRealisticCanopyMesh(16)
+            rockMesh = MeshFactory.createCraggyRockMesh(12, 16)
             grassTuftMesh = MeshFactory.createGrassTuftMesh()
             bushMesh = MeshFactory.createFoliageBushMesh()
             oilDrumMesh = MeshFactory.createOilDrumMesh(18)
@@ -429,6 +429,9 @@ class ZoneZeroRenderer(
                 )
             }
 
+            // 2b-iii. Architectural Detail Props: Rooftop HVAC Fans, Elevator Penthouses, Aviation Beacons, Chimneys & Coastal Wooden Piers
+            drawWorldDetailProps(maxBuildSq)
+
             // 2c. Realistic Downtown Streetlamps with Cantilever Overhang Arms
             val maxLampSq = (quality.drawDistance * 0.55f).let { it * it }
             for (lamp in engine.world.streetLamps) {
@@ -666,7 +669,24 @@ class ZoneZeroRenderer(
                 drawFxMesh(limbMesh, modelMat, 0.95f, 0.58f, 0.14f, 1f, mode = 0)
             }
 
-            // 4f. Volumetric-Style Smoke Clouds & Impact Debris Particles
+            // 4f. Volumetric-Style Smoke Clouds, Airdrop Crimson Signal Smoke Flares & Impact Debris Particles
+            for (d in engine.airdrops) {
+                if (!d.landed || d.looted) continue
+                if (!isInFrustumAndRange(d.x, d.z, (quality.drawDistance * 0.95f).let { it * it }, 18f)) continue
+                // Tall rising billowing red signal flare column visible across the island
+                for (puff in 0 until 8) {
+                    val phase = (elapsedSec * 0.48f + puff * 0.125f) % 1.0f
+                    val py = d.y + 2.1f + phase * 34f
+                    val driftX = sin(elapsedSec * 0.85f + puff * 1.1f) * (0.4f + phase * 3.8f) + engine.weatherWindStrength * phase * 11f
+                    val driftZ = cos(elapsedSec * 0.65f + puff * 0.9f) * (0.3f + phase * 2.6f)
+                    val puffRad = 0.65f + phase * 3.1f
+                    val puffAlpha = (sin(phase * 3.14159f) * 0.56f).coerceIn(0f, 0.58f)
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, d.x + driftX, py, d.z + driftZ)
+                    Matrix.scaleM(modelMat, 0, puffRad, puffRad * 1.35f, puffRad)
+                    drawFxMesh(sphereMesh, modelMat, 0.92f, 0.14f, 0.12f, puffAlpha, mode = 0)
+                }
+            }
             for (s in engine.pools.smokeClouds) {
                 if (!s.active) continue
                 Matrix.setIdentityM(modelMat, 0)
@@ -830,18 +850,114 @@ class ZoneZeroRenderer(
                 }
             }
             LootKind.ARMOR -> {
-                // Kevlar plate carrier vest folded on ground
-                part(soldierMeshes.beveledBox, 0f, 0.10f, 0f, 0.52f, 0.16f, 0.48f, 0.22f, 0.25f, 0.21f, MaterialIds.MAT_CLOTH)
+                // Contoured tactical Kevlar plate carrier resting on ground
+                part(soldierMeshes.plateCarrier, 0f, 0.16f, 0f, 0.44f, 0.34f, 0.36f, 0.22f, 0.25f, 0.21f, MaterialIds.MAT_CLOTH)
             }
             LootKind.BACKPACK -> {
-                // Tactical rucksack
-                part(soldierMeshes.beveledBox, 0f, 0.14f, 0f, 0.46f, 0.26f, 0.52f, 0.34f, 0.30f, 0.22f, MaterialIds.MAT_CLOTH)
+                // Sculpted tactical field rucksack
+                part(soldierMeshes.backpack, 0f, 0.18f, 0f, 0.44f, 0.34f, 0.46f, 0.34f, 0.30f, 0.22f, MaterialIds.MAT_CLOTH)
             }
             LootKind.GRENADE -> {
                 part(oilDrumMesh, 0f, 0.14f, 0f, 0.18f, 0.26f, 0.18f, 0.24f, 0.32f, 0.20f, MaterialIds.MAT_GUNMETAL)
             }
             LootKind.ATTACHMENT -> {
                 part(limbMesh, 0f, 0.10f, 0f, 0.14f, 0.42f, 0.14f, 0.16f, 0.17f, 0.20f, MaterialIds.MAT_GUNMETAL)
+            }
+        }
+    }
+
+    /** Renders high-detail architectural & coastal world props (HVAC fans, penthouses, aviation masts, chimneys, wooden piers). */
+    private fun drawWorldDetailProps(maxBuildSq: Float) {
+        val props = engine.world.detailProps
+        for (i in 0 until props.size) {
+            val p = props[i]
+            if (!isInFrustumAndRange(p.x, p.z, maxBuildSq, 18f)) continue
+            val yawDeg = Math.toDegrees(p.rotY.toDouble()).toFloat()
+            when (p.kind) {
+                0 -> {
+                    // Rooftop HVAC unit: galvanized fan shroud + recessed dark exhaust impeller cylinder
+                    if (p.sy > 0.6f) {
+                        Matrix.setIdentityM(modelMat, 0)
+                        Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
+                        Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+                        drawLitMesh(soldierMeshes.beveledBox, modelMat, 0.42f, 0.45f, 0.48f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
+                    }
+                    val fanTopY = if (p.sy > 0.6f) p.y + p.sy * 0.5f + 0.12f else p.y + 0.12f
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x - p.sx * 0.20f, fanTopY, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sz * 0.48f, 0.24f, p.sz * 0.48f)
+                    drawLitMesh(limbMesh, modelMat, 0.16f, 0.18f, 0.20f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x + p.sx * 0.22f, fanTopY, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sz * 0.44f, 0.24f, p.sz * 0.44f)
+                    drawLitMesh(limbMesh, modelMat, 0.16f, 0.18f, 0.20f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
+                }
+                1 -> {
+                    // Rooftop concrete elevator penthouse + dark steel roof access door
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+                    drawLitMesh(cubeMesh, modelMat, 0.54f, 0.53f, 0.50f, 1f, materialId = MaterialIds.MAT_CONCRETE, texId = worldTextures.concreteTex, worldTexScale = 0.16f)
+                    // Overhanging cornice roof cap
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y + p.sy * 0.5f + 0.12f, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sx + 0.35f, 0.24f, p.sz + 0.35f)
+                    drawLitMesh(soldierMeshes.beveledBox, modelMat, 0.38f, 0.39f, 0.40f, 1f, materialId = MaterialIds.MAT_CONCRETE)
+                    // Dark steel roof maintenance door
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y - p.sy * 0.5f + 1.15f, p.z - p.sz * 0.5f - 0.04f)
+                    Matrix.scaleM(modelMat, 0, 1.15f, 2.25f, 0.10f)
+                    drawLitMesh(soldierMeshes.beveledBox, modelMat, 0.20f, 0.22f, 0.24f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
+                }
+                2 -> {
+                    // Tall steel aviation radio mast + cross-arms + pulsing HDR crimson aviation beacon
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y + p.sy * 0.5f, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+                    drawLitMesh(limbMesh, modelMat, 0.26f, 0.28f, 0.31f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
+                    // Twin microwave dish / cross-arm struts
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y + p.sy * 0.72f, p.z)
+                    Matrix.rotateM(modelMat, 0, 90f, 0f, 0f, 1f)
+                    Matrix.scaleM(modelMat, 0, 0.14f, 2.4f, 0.14f)
+                    drawLitMesh(limbMesh, modelMat, 0.30f, 0.32f, 0.34f, 1f, materialId = MaterialIds.MAT_GUNMETAL)
+                    // Blinking red aviation warning beacon at tip (catches HDR bloom!)
+                    val blink = 0.38f + 0.62f * max(0f, sin(elapsedSec * 3.2f + i * 1.7f))
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y + p.sy + 0.18f, p.z)
+                    Matrix.scaleM(modelMat, 0, 0.42f, 0.42f, 0.42f)
+                    drawLitMesh(sphereMesh, modelMat, 1.0f * blink, 0.10f * blink, 0.08f * blink, 1f, materialId = MaterialIds.MAT_VISOR_GLASS)
+                }
+                3 -> {
+                    // Outskirts brick house chimney shaft + stone coping cap + dark ceramic flue
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+                    drawLitMesh(cubeMesh, modelMat, 0.54f, 0.28f, 0.22f, 1f, materialId = MaterialIds.MAT_BRICK_WALL, texId = worldTextures.brickTex, worldTexScale = 0.32f)
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y + p.sy * 0.5f + 0.10f, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sx + 0.22f, 0.20f, p.sz + 0.22f)
+                    drawLitMesh(soldierMeshes.beveledBox, modelMat, 0.56f, 0.54f, 0.50f, 1f, materialId = MaterialIds.MAT_CONCRETE)
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y + p.sy * 0.5f + 0.34f, p.z)
+                    Matrix.scaleM(modelMat, 0, 0.34f, 0.32f, 0.34f)
+                    drawLitMesh(limbMesh, modelMat, 0.22f, 0.20f, 0.19f, 1f, materialId = MaterialIds.MAT_CONCRETE)
+                }
+                4 -> {
+                    // Coastal weathered timber dock pier deck
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
+                    Matrix.rotateM(modelMat, 0, yawDeg, 0f, 1f, 0f)
+                    Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+                    drawLitMesh(soldierMeshes.beveledBox, modelMat, 0.44f, 0.33f, 0.22f, 1f, materialId = MaterialIds.MAT_WOOD_CRATE, texId = worldTextures.woodCrateTex, worldTexScale = 0.55f)
+                }
+                5 -> {
+                    // Barnacle-stained cylindrical timber dock piling + rope mooring cap
+                    Matrix.setIdentityM(modelMat, 0)
+                    Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
+                    Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+                    drawLitMesh(limbMesh, modelMat, 0.28f, 0.22f, 0.16f, 1f, materialId = MaterialIds.MAT_BARK)
+                }
             }
         }
     }
@@ -881,17 +997,18 @@ class ZoneZeroRenderer(
         drawLitMesh(mesh, modelMat, r, g, b, 1f, materialId = matId)
     }
 
-    /** Renders a compact seated helmeted operative inside open-cockpit buggies and speedboats when driven. */
+    /** Renders a sculpted seated helmeted operative wearing contoured plate armor inside open-cockpit buggies and speedboats. */
     private fun drawSeatedDriver(v: VehicleEntity, seatX: Float, seatY: Float, seatZ: Float) {
         if (v.driverId < 0) return
         val steerLean = v.steerAngle * 14f
-        // Armored vest torso
-        drawVehiclePart(v, soldierMeshes.torso, seatX, seatY + 0.32f, seatZ, 0.44f, 0.56f, 0.28f, rotX = -6f, rotZ = -steerLean * 0.4f, r = 0.22f, g = 0.25f, b = 0.21f, matId = MaterialIds.MAT_CLOTH)
+        // Sculpted athletic torso + contoured plate carrier vest
+        drawVehiclePart(v, soldierMeshes.torso, seatX, seatY + 0.32f, seatZ, 0.44f, 0.56f, 0.28f, rotX = -6f, rotZ = -steerLean * 0.4f, r = 0.25f, g = 0.27f, b = 0.23f, matId = MaterialIds.MAT_CLOTH)
+        drawVehiclePart(v, soldierMeshes.plateCarrier, seatX, seatY + 0.34f, seatZ + 0.01f, 0.46f, 0.44f, 0.31f, rotX = -6f, rotZ = -steerLean * 0.4f, r = 0.20f, g = 0.23f, b = 0.19f, matId = MaterialIds.MAT_CLOTH)
         // Tactical helmet + tinted visor
         drawVehiclePart(v, soldierMeshes.head, seatX, seatY + 0.72f, seatZ + 0.02f, 0.23f, 0.25f, 0.24f, r = 0.74f, g = 0.58f, b = 0.47f, matId = MaterialIds.MAT_SKIN)
         drawVehiclePart(v, soldierMeshes.altynHelmet, seatX, seatY + 0.75f, seatZ + 0.01f, 0.28f, 0.28f, 0.29f, r = 0.20f, g = 0.22f, b = 0.19f, matId = MaterialIds.MAT_GUNMETAL)
         drawVehiclePart(v, soldierMeshes.altynVisor, seatX, seatY + 0.72f, seatZ + 0.13f, 0.24f, 0.14f, 0.12f, r = 0.08f, g = 0.14f, b = 0.20f, matId = MaterialIds.MAT_VISOR_GLASS)
-        // Arms reaching forward to steering wheel / helm
+        // Muscular arms + gloved hands reaching forward to steering wheel / helm
         drawVehiclePart(v, soldierMeshes.upperArm, seatX - 0.24f, seatY + 0.42f, seatZ + 0.22f, 0.12f, 0.42f, 0.12f, rotX = 66f, rotY = 14f, r = 0.25f, g = 0.27f, b = 0.23f, matId = MaterialIds.MAT_CLOTH)
         drawVehiclePart(v, soldierMeshes.upperArm, seatX + 0.24f, seatY + 0.42f, seatZ + 0.22f, 0.12f, 0.42f, 0.12f, rotX = 66f, rotY = -14f, r = 0.25f, g = 0.27f, b = 0.23f, matId = MaterialIds.MAT_CLOTH)
     }
@@ -1209,6 +1326,19 @@ class ZoneZeroRenderer(
             drawShadowMesh(pitchedRoofMesh, modelMat)
         }
 
+        // Rooftop penthouses, chimneys & timber pier decks cast directional shadows
+        for (i in 0 until engine.world.detailProps.size) {
+            val p = engine.world.detailProps[i]
+            if (p.kind != 1 && p.kind != 3 && p.kind != 4) continue
+            val dx = p.x - snapX; val dz = p.z - snapZ
+            if (dx * dx + dz * dz > maxShadowSq) continue
+            Matrix.setIdentityM(modelMat, 0)
+            Matrix.translateM(modelMat, 0, p.x, p.y, p.z)
+            if (p.rotY != 0f) Matrix.rotateM(modelMat, 0, Math.toDegrees(p.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.scaleM(modelMat, 0, p.sx, p.sy, p.sz)
+            drawShadowMesh(cubeMesh, modelMat)
+        }
+
         // Vehicles cast accurate directional body shadows (Buggy, Speedboat, SUV)
         for (v in engine.world.vehicles) {
             if (v.exploded) continue
@@ -1361,6 +1491,7 @@ class ZoneZeroRenderer(
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uFogDensity"), engine.weatherFogDensity)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uOvercast"), engine.weatherOvercast)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uLightningFlash"), engine.lightningFlashAlpha)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uTime"), elapsedSec)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uHdrOutput"), if (postPipeline.isReady) 1f else 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uHdrScale"), postPipeline.hdrScale)
     }
@@ -1460,8 +1591,8 @@ class ZoneZeroRenderer(
 
     /** Populates a lush, deterministic, camera-relative field of swaying 3D grass clumps around the operative. */
     private fun drawDynamicLocalGrass(drawDist: Float, density: Float) {
-        val step = if (density < 0.6f) 2.9f else 2.25f
-        val radius = minOf(drawDist * 0.24f, 44f)
+        val step = if (density < 0.6f) 2.55f else 1.85f
+        val radius = minOf(drawDist * 0.28f, 52f)
         val radiusSq = radius * radius
         val cellRad = (radius / step).toInt()
         val cxCell = floor(camX / step).toInt()

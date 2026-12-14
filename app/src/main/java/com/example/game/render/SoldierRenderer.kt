@@ -24,18 +24,36 @@ enum class LobbyWeaponPose(val label: String) {
 class SoldierMeshes {
     val cube: GpuMesh = MeshFactory.createUnitCube()
     val beveledBox: GpuMesh = MeshFactory.createBeveledBoxMesh(10, 18)
-    val sphere: GpuMesh = MeshFactory.createSphereMesh(14, 18)
-    val head: GpuMesh = MeshFactory.createHumanHeadMesh(26, 32)
-    val hair: GpuMesh = MeshFactory.createTacticalHairMesh(12, 24)
-    val torso: GpuMesh = MeshFactory.createHumanTorsoMesh(26)
-    val thigh: GpuMesh = MeshFactory.createTaperedLimbMesh(topRad = 0.56f, midBulgeRad = 0.54f, botRad = 0.37f, slices = 16)
-    val calf: GpuMesh = MeshFactory.createTaperedLimbMesh(topRad = 0.42f, midBulgeRad = 0.48f, botRad = 0.31f, slices = 16)
-    val upperArm: GpuMesh = MeshFactory.createTaperedLimbMesh(topRad = 0.52f, midBulgeRad = 0.49f, botRad = 0.38f, slices = 14)
-    val forearm: GpuMesh = MeshFactory.createTaperedLimbMesh(topRad = 0.42f, midBulgeRad = 0.39f, botRad = 0.29f, slices = 14)
-    val altynHelmet: GpuMesh = MeshFactory.createAltynHelmetMesh(12, 26)
-    val altynVisor: GpuMesh = MeshFactory.createAltynVisorMesh(8, 18)
+    val sphere: GpuMesh = MeshFactory.createSphereMesh(16, 22)
+    val head: GpuMesh = MeshFactory.createHumanHeadMesh(32, 40)
+    val hair: GpuMesh = MeshFactory.createTacticalHairMesh(14, 28)
+    val torso: GpuMesh = MeshFactory.createHumanTorsoMesh(32)
+    val pelvis: GpuMesh = MeshFactory.createAnatomicalPelvisMesh(24)
+    val plateCarrier: GpuMesh = MeshFactory.createContouredPlateCarrierMesh(28)
+    val backpack: GpuMesh = MeshFactory.createSculptedBackpackMesh(14, 24)
+    val boot: GpuMesh = MeshFactory.createAnatomicalBootMesh(20)
+    val hand: GpuMesh = MeshFactory.createSculptedHandMesh(10, 16)
+    val armorPad: GpuMesh = MeshFactory.createCurvedArmorPadMesh(8, 14)
+    val thigh: GpuMesh = MeshFactory.createTaperedLimbMesh(
+        topRad = 0.56f, midBulgeRad = 0.58f, botRad = 0.38f, slices = 20,
+        musclePeakV = 0.36f, posteriorBulge = 0.05f, clothFolds = true
+    )
+    val calf: GpuMesh = MeshFactory.createTaperedLimbMesh(
+        topRad = 0.43f, midBulgeRad = 0.49f, botRad = 0.31f, slices = 20,
+        musclePeakV = 0.30f, posteriorBulge = 0.085f, clothFolds = true
+    )
+    val upperArm: GpuMesh = MeshFactory.createTaperedLimbMesh(
+        topRad = 0.52f, midBulgeRad = 0.52f, botRad = 0.38f, slices = 18,
+        musclePeakV = 0.38f, posteriorBulge = 0.035f, clothFolds = true
+    )
+    val forearm: GpuMesh = MeshFactory.createTaperedLimbMesh(
+        topRad = 0.43f, midBulgeRad = 0.41f, botRad = 0.29f, slices = 18,
+        musclePeakV = 0.26f, posteriorBulge = 0.025f, clothFolds = false
+    )
+    val altynHelmet: GpuMesh = MeshFactory.createAltynHelmetMesh(14, 30)
+    val altynVisor: GpuMesh = MeshFactory.createAltynVisorMesh(10, 22)
     val fryingPan: GpuMesh = MeshFactory.createFryingPanMesh(22)
-    val cylinder: GpuMesh = MeshFactory.createLimbCylinderMesh(16, 0.92f)
+    val cylinder: GpuMesh = MeshFactory.createLimbCylinderMesh(18, 0.92f)
 }
 
 data class SoldierRenderSpec(
@@ -285,180 +303,202 @@ class SoldierRenderer(
         val gloveR = 0.14f; val gloveG = 0.14f; val gloveB = 0.16f
 
         // ====================================================================
-        // 1. HEROIC PUBG CONTRAPPOSTO / COMBAT LEGS WITH EXACT 2-BONE IK
+        // 1. FLUID LIFELIKE CONTRAPPOSTO / ATHLETIC LOCOMOTION WITH 2-BONE IK
         // ====================================================================
-        val pelvisY = 0.96f + crouchDrop + (if (spec.isMoving && spec.alive) abs(sin(spec.animTime)) * 0.032f else 0f)
-        val pelvisShiftX = if (spec.isLobbyHeroPose) 0.018f else 0f
+        val strideSin = if (spec.alive && spec.isMoving) sin(spec.animTime) else 0f
+        val strideCos = if (spec.alive && spec.isMoving) cos(spec.animTime) else 0f
+        val strideBounce = if (spec.isMoving && spec.alive) {
+            abs(strideSin) * (if (spec.isSprinting) 0.044f else 0.028f)
+        } else 0f
+        val pelvisY = 0.96f + crouchDrop + strideBounce
+        val pelvisShiftX = when {
+            spec.isLobbyHeroPose -> 0.018f + sin(spec.idleTime * 0.85f) * 0.008f
+            spec.isMoving && spec.alive -> strideSin * (if (spec.isSprinting) 0.026f else 0.018f)
+            else -> sin(spec.idleTime * 0.9f) * 0.005f
+        }
+        val pelvisYawDeg = if (spec.isMoving && spec.alive) {
+            strideSin * (if (spec.isSprinting) 9.5f else 6.0f)
+        } else 0f
         val thighLen = 0.465f
         val calfLen = 0.455f
 
-        val hipLX = pelvisShiftX - 0.105f; val hipLY = pelvisY - 0.02f; val hipLZ = 0.0f
-        val hipRX = pelvisShiftX + 0.105f; val hipRY = pelvisY - 0.02f; val hipRZ = 0.0f
+        val hipLX = pelvisShiftX - 0.106f; val hipLY = pelvisY - 0.02f; val hipLZ = strideSin * 0.018f
+        val hipRX = pelvisShiftX + 0.106f; val hipRY = pelvisY - 0.02f; val hipRZ = -strideSin * 0.018f
 
-        // Compute grounded ankle positions for Lobby Hero Stance vs Running / Crouching
-        val ankleLX: Float; val ankleLY: Float; val ankleLZ: Float; val bootYawL: Float
-        val ankleRX: Float; val ankleRY: Float; val ankleRZ: Float; val bootYawR: Float
+        // Compute grounded ankle positions + dynamic heel-strike / toe-off boot pitch!
+        val ankleLX: Float; val ankleLY: Float; val ankleLZ: Float; val bootYawL: Float; val bootPitchL: Float
+        val ankleRX: Float; val ankleRY: Float; val ankleRZ: Float; val bootYawR: Float; val bootPitchR: Float
         if (spec.isLobbyHeroPose) {
-            // Iconic PUBG Lobby Stance: left foot forward angled out, right foot back bearing weight!
-            ankleLX = -0.155f; ankleLY = 0.095f; ankleLZ = 0.115f; bootYawL = -16f
-            ankleRX = 0.165f; ankleRY = 0.095f; ankleRZ = -0.075f; bootYawR = 26f
+            // Iconic Heroic Contrapposto Stance: left foot forward angled out, right foot back bearing weight
+            ankleLX = -0.155f; ankleLY = 0.095f; ankleLZ = 0.115f; bootYawL = -16f; bootPitchL = 0f
+            ankleRX = 0.165f; ankleRY = 0.095f; ankleRZ = -0.075f; bootYawR = 26f; bootPitchR = 0f
         } else if (spec.alive && spec.isMoving) {
-            val amp = if (spec.isSprinting) 0.34f else 0.22f
-            val s = sin(spec.animTime)
-            val c = cos(spec.animTime)
-            ankleLX = -0.115f; ankleLY = 0.095f + max(0f, c) * 0.13f; ankleLZ = s * amp; bootYawL = -5f
-            ankleRX = 0.115f; ankleRY = 0.095f + max(0f, -c) * 0.13f; ankleRZ = -s * amp; bootYawR = 5f
+            val amp = if (spec.isSprinting) 0.36f else 0.23f
+            val liftAmp = if (spec.isSprinting) 0.155f else 0.115f
+            ankleLX = -0.115f; ankleLY = 0.095f + max(0f, strideCos) * liftAmp; ankleLZ = strideSin * amp; bootYawL = -5f
+            ankleRX = 0.115f; ankleRY = 0.095f + max(0f, -strideCos) * liftAmp; ankleRZ = -strideSin * amp; bootYawR = 5f
+            // Natural foot roll: toe pitches slightly up on forward heel-strike, pitches down on rear push-off
+            bootPitchL = (-strideSin * 18f + max(0f, strideCos) * 12f).coerceIn(-22f, 26f)
+            bootPitchR = (strideSin * 18f + max(0f, -strideCos) * 12f).coerceIn(-22f, 26f)
         } else {
-            ankleLX = -0.135f; ankleLY = 0.095f; ankleLZ = 0.06f; bootYawL = -10f
-            ankleRX = 0.135f; ankleRY = 0.095f; ankleRZ = -0.05f; bootYawR = 14f
+            ankleLX = -0.135f; ankleLY = 0.095f; ankleLZ = 0.06f; bootYawL = -10f; bootPitchL = 0f
+            ankleRX = 0.135f; ankleRY = 0.095f; ankleRZ = -0.05f; bootYawR = 14f; bootPitchR = 0f
         }
 
         val kneeL = FloatArray(3)
         val kneeR = FloatArray(3)
-        solveTwoBoneIK(hipLX, hipLY, hipLZ, ankleLX, ankleLY, ankleLZ, ankleLX - 0.05f, pelvisY * 0.55f, 0.55f, thighLen, calfLen, kneeL)
-        solveTwoBoneIK(hipRX, hipRY, hipRZ, ankleRX, ankleRY, ankleRZ, ankleRX + 0.06f, pelvisY * 0.55f, 0.50f, thighLen, calfLen, kneeR)
+        solveTwoBoneIK(hipLX, hipLY, hipLZ, ankleLX, ankleLY, ankleLZ, ankleLX - 0.05f, pelvisY * 0.55f, 0.56f, thighLen, calfLen, kneeL)
+        solveTwoBoneIK(hipRX, hipRY, hipRZ, ankleRX, ankleRY, ankleRZ, ankleRX + 0.06f, pelvisY * 0.55f, 0.52f, thighLen, calfLen, kneeR)
 
-        // Pelvis & Cargo Hips
-        drawChild(rootMat, meshes.beveledBox, pelvisShiftX, pelvisY - 0.01f, 0f, 0.355f, 0.17f, 0.225f, r = pantsR, g = pantsG, b = pantsB, matId = MaterialIds.MAT_CLOTH, texId = textures.pantsTex)
+        // Sculpted Anatomical Pelvis & Tactical Cargo Hips (NO boxy hip brick!)
+        drawChild(rootMat, meshes.pelvis, pelvisShiftX, pelvisY - 0.018f, 0f, 0.375f, 0.225f, 0.265f, rotY = pelvisYawDeg, r = pantsR, g = pantsG, b = pantsB, matId = MaterialIds.MAT_CLOTH, texId = textures.pantsTex)
 
-        // Left Leg (Thigh -> Knee -> Calf -> Multi-Part Combat Boot)
-        drawBone(rootMat, meshes.thigh, hipLX, hipLY, hipLZ, kneeL[0], kneeL[1], kneeL[2], 0.185f, 0.195f, pantsR, pantsG, pantsB, MaterialIds.MAT_CLOTH, textures.pantsTex)
-        drawBone(rootMat, meshes.calf, kneeL[0], kneeL[1], kneeL[2], ankleLX, ankleLY, ankleLZ, 0.145f, 0.155f, pantsR * 0.94f, pantsG * 0.94f, pantsB * 0.94f, MaterialIds.MAT_CLOTH, textures.pantsTex)
-        // Left Hardshell Tactical Kneepad + Elastic Retention Straps
-        drawChild(rootMat, meshes.beveledBox, kneeL[0], kneeL[1], kneeL[2] + 0.068f, 0.098f, 0.115f, 0.048f, rotX = 6f, rotY = bootYawL * 0.5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+        // Left Leg (Muscular Quadricep Thigh -> Curved Hardshell Kneepad -> Gastrocnemius Calf -> Sculpted Combat Boot)
+        drawBone(rootMat, meshes.thigh, hipLX, hipLY, hipLZ, kneeL[0], kneeL[1], kneeL[2], 0.186f, 0.196f, pantsR, pantsG, pantsB, MaterialIds.MAT_CLOTH, textures.pantsTex)
+        drawBone(rootMat, meshes.calf, kneeL[0], kneeL[1], kneeL[2], ankleLX, ankleLY, ankleLZ, 0.146f, 0.156f, pantsR * 0.94f, pantsG * 0.94f, pantsB * 0.94f, MaterialIds.MAT_CLOTH, textures.pantsTex)
+        // Curved Ergonomic Crye-Style Kneepad + Elastic Retention Straps
+        drawChild(rootMat, meshes.armorPad, kneeL[0], kneeL[1], kneeL[2] + 0.056f, 0.138f, 0.132f, 0.072f, rotX = 6f, rotY = bootYawL * 0.5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
         if (spec.ultraDetail) {
-            drawChild(rootMat, meshes.cylinder, kneeL[0], kneeL[1] + 0.025f, kneeL[2], 0.158f, 0.020f, 0.162f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
-            drawChild(rootMat, meshes.cylinder, kneeL[0], kneeL[1] - 0.032f, kneeL[2], 0.150f, 0.020f, 0.156f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
-            // Left Cargo Pocket on Outer Thigh
-            val pocketX = (hipLX + kneeL[0]) * 0.5f - 0.082f
+            drawChild(rootMat, meshes.cylinder, kneeL[0], kneeL[1] + 0.025f, kneeL[2], 0.156f, 0.018f, 0.162f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.cylinder, kneeL[0], kneeL[1] - 0.032f, kneeL[2], 0.148f, 0.018f, 0.154f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
+            // Contoured Side Cargo Pocket on Outer Left Thigh
+            val pocketX = (hipLX + kneeL[0]) * 0.5f - 0.084f
             val pocketY = (hipLY + kneeL[1]) * 0.5f - 0.02f
             val pocketZ = (hipLZ + kneeL[2]) * 0.5f
-            drawChild(rootMat, meshes.beveledBox, pocketX, pocketY, pocketZ, 0.042f, 0.155f, 0.115f, r = pantsR * 0.88f, g = pantsG * 0.88f, b = pantsB * 0.88f, matId = MaterialIds.MAT_CLOTH, texId = textures.pantsTex)
+            drawChild(rootMat, meshes.armorPad, pocketX, pocketY, pocketZ, 0.118f, 0.155f, 0.055f, rotY = -90f, r = pantsR * 0.88f, g = pantsG * 0.88f, b = pantsB * 0.88f, matId = MaterialIds.MAT_CLOTH, texId = textures.pantsTex)
         }
 
-        // Right Leg (Thigh -> Drop-Leg Holster + Sidearm -> Knee -> Calf -> Multi-Part Combat Boot)
-        drawBone(rootMat, meshes.thigh, hipRX, hipRY, hipRZ, kneeR[0], kneeR[1], kneeR[2], 0.185f, 0.195f, pantsR, pantsG, pantsB, MaterialIds.MAT_CLOTH, textures.pantsTex)
-        drawBone(rootMat, meshes.calf, kneeR[0], kneeR[1], kneeR[2], ankleRX, ankleRY, ankleRZ, 0.145f, 0.155f, pantsR * 0.94f, pantsG * 0.94f, pantsB * 0.94f, MaterialIds.MAT_CLOTH, textures.pantsTex)
-        drawChild(rootMat, meshes.beveledBox, kneeR[0], kneeR[1], kneeR[2] + 0.068f, 0.098f, 0.115f, 0.048f, rotX = 6f, rotY = bootYawR * 0.5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+        // Right Leg (Muscular Thigh -> Drop-Leg Holster + Sidearm -> Curved Kneepad -> Calf -> Sculpted Combat Boot)
+        drawBone(rootMat, meshes.thigh, hipRX, hipRY, hipRZ, kneeR[0], kneeR[1], kneeR[2], 0.186f, 0.196f, pantsR, pantsG, pantsB, MaterialIds.MAT_CLOTH, textures.pantsTex)
+        drawBone(rootMat, meshes.calf, kneeR[0], kneeR[1], kneeR[2], ankleRX, ankleRY, ankleRZ, 0.146f, 0.156f, pantsR * 0.94f, pantsG * 0.94f, pantsB * 0.94f, MaterialIds.MAT_CLOTH, textures.pantsTex)
+        drawChild(rootMat, meshes.armorPad, kneeR[0], kneeR[1], kneeR[2] + 0.056f, 0.138f, 0.132f, 0.072f, rotX = 6f, rotY = bootYawR * 0.5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
         if (spec.ultraDetail) {
-            drawChild(rootMat, meshes.cylinder, kneeR[0], kneeR[1] + 0.025f, kneeR[2], 0.158f, 0.020f, 0.162f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
-            drawChild(rootMat, meshes.cylinder, kneeR[0], kneeR[1] - 0.032f, kneeR[2], 0.150f, 0.020f, 0.156f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.cylinder, kneeR[0], kneeR[1] + 0.025f, kneeR[2], 0.156f, 0.018f, 0.162f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.cylinder, kneeR[0], kneeR[1] - 0.032f, kneeR[2], 0.148f, 0.018f, 0.154f, r = 0.11f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_CLOTH)
             val hMidX = (hipRX + kneeR[0]) * 0.5f
             val hMidY = (hipRY + kneeR[1]) * 0.5f
             val hMidZ = (hipRZ + kneeR[2]) * 0.5f
             // Drop-Leg Tactical Straps + Kydex Holster + Holstered Pistol Grip
-            drawChild(rootMat, meshes.cylinder, hMidX, hMidY + 0.045f, hMidZ, 0.190f, 0.026f, 0.198f, r = leatherR, g = leatherG, b = leatherB, matId = MaterialIds.MAT_CLOTH)
-            drawChild(rootMat, meshes.cylinder, hMidX, hMidY - 0.045f, hMidZ, 0.178f, 0.024f, 0.186f, r = leatherR, g = leatherG, b = leatherB, matId = MaterialIds.MAT_CLOTH)
-            drawChild(rootMat, meshes.beveledBox, hMidX + 0.094f, hMidY, hMidZ + 0.01f, 0.056f, 0.165f, 0.098f, rotX = 8f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-            drawChild(rootMat, meshes.beveledBox, hMidX + 0.102f, hMidY + 0.082f, hMidZ - 0.02f, 0.040f, 0.082f, 0.072f, rotX = -24f, r = 0.22f, g = 0.18f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL)
+            drawChild(rootMat, meshes.cylinder, hMidX, hMidY + 0.045f, hMidZ, 0.190f, 0.024f, 0.198f, r = leatherR, g = leatherG, b = leatherB, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.cylinder, hMidX, hMidY - 0.045f, hMidZ, 0.178f, 0.022f, 0.186f, r = leatherR, g = leatherG, b = leatherB, matId = MaterialIds.MAT_CLOTH)
+            drawChild(rootMat, meshes.beveledBox, hMidX + 0.094f, hMidY, hMidZ + 0.01f, 0.052f, 0.155f, 0.092f, rotX = 8f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(rootMat, meshes.beveledBox, hMidX + 0.100f, hMidY + 0.080f, hMidZ - 0.02f, 0.036f, 0.078f, 0.068f, rotX = -24f, r = 0.22f, g = 0.18f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL)
         }
 
-        // Multi-Part Sculpted Combat Boots (Ankle Shaft, Laced Vamp, Rubber Toe Cap, Lugged Sole)
-        fun drawBoot(ax: Float, ay: Float, az: Float, yaw: Float) {
+        // Seamless Sculpted Anatomical Combat Boots with Heel-Strike / Toe-Off Gait Pitch!
+        fun drawBoot(ax: Float, ay: Float, az: Float, yaw: Float, pitch: Float) {
             val bootMat = FloatArray(16)
             Matrix.setIdentityM(localMat, 0)
             Matrix.translateM(localMat, 0, ax, ay - 0.095f, az)
             Matrix.rotateM(localMat, 0, yaw, 0f, 1f, 0f)
+            if (pitch != 0f) Matrix.rotateM(localMat, 0, pitch, 1f, 0f, 0f)
             Matrix.multiplyMM(bootMat, 0, rootMat, 0, localMat, 0)
-            // Padded Leather Boot Shaft
-            drawChild(bootMat, meshes.cylinder, 0f, 0.135f, -0.01f, 0.128f, 0.165f, 0.138f, r = bootR, g = bootG, b = bootB, matId = MaterialIds.MAT_CLOTH)
-            // Sculpted Vamp & Heel
-            drawChild(bootMat, meshes.beveledBox, 0f, 0.062f, 0.045f, 0.125f, 0.086f, 0.255f, r = bootR * 1.15f, g = bootG * 1.15f, b = bootB * 1.15f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-            // Reinforced Toe Cap + Heavy Lugged Rubber Outsole
-            drawChild(bootMat, meshes.sphere, 0f, 0.055f, 0.142f, 0.118f, 0.078f, 0.105f, r = bootR * 1.25f, g = bootG * 1.25f, b = bootB * 1.25f, matId = MaterialIds.MAT_GUNMETAL)
-            drawChild(bootMat, meshes.beveledBox, 0f, 0.018f, 0.052f, 0.134f, 0.036f, 0.275f, r = 0.07f, g = 0.07f, b = 0.07f, matId = MaterialIds.MAT_DEFAULT)
+            // Single sculpted anatomical boot mesh (ankle cuff, sloped laced vamp, rounded toe box, heel & tread!)
+            drawChild(bootMat, meshes.boot, 0f, 0f, 0.036f, 0.148f, 0.225f, 0.152f, r = bootR * 1.18f, g = bootG * 1.18f, b = bootB * 1.18f, matId = MaterialIds.MAT_CLOTH, texId = textures.metalWearTex)
+            // Dark vulcanized rubber outsole welt highlight
+            drawChild(bootMat, meshes.boot, 0f, -0.002f, 0.036f, 0.154f, 0.042f, 0.158f, r = 0.065f, g = 0.065f, b = 0.070f, matId = MaterialIds.MAT_DEFAULT)
         }
-        drawBoot(ankleLX, ankleLY, ankleLZ, bootYawL)
-        drawBoot(ankleRX, ankleRY, ankleRZ, bootYawR)
+        drawBoot(ankleLX, ankleLY, ankleLZ, bootYawL, bootPitchL)
+        drawBoot(ankleRX, ankleRY, ankleRZ, bootYawR, bootPitchR)
 
         // ====================================================================
-        // 2. HIERARCHICAL SPINE / TORSO (Classic PUBG White Shirt & Crimson Tie!)
+        // 2. HIERARCHICAL COUNTER-ROTATING SPINE & ATHLETIC TORSO
         // ====================================================================
         val torsoTwistDeg = when {
-            spec.isLobbyHeroPose -> -16f + sin(spec.idleTime * 0.9f) * 1.4f // Classic PUBG heroic 3/4 chest angle
+            spec.isLobbyHeroPose -> -16f + sin(spec.idleTime * 0.9f) * 1.6f
             spec.isAiming -> -18f
-            else -> -8f
+            spec.isMoving && spec.alive -> -8f - strideSin * (if (spec.isSprinting) 11.5f else 6.5f)
+            else -> -8f + sin(spec.idleTime * 0.7f) * 0.9f
         }
+        val torsoPitchDeg = when {
+            spec.isSprinting && spec.isMoving -> 13.5f
+            spec.isMoving -> 5.0f
+            spec.isCrouching -> 8.5f
+            else -> 0f
+        }
+        val torsoRollDeg = if (spec.isMoving && spec.alive) strideSin * (if (spec.isSprinting) 2.8f else 1.5f) else 0f
         Matrix.setIdentityM(localMat, 0)
         Matrix.translateM(localMat, 0, pelvisShiftX, pelvisY + 0.04f, 0f)
         Matrix.rotateM(localMat, 0, torsoTwistDeg, 0f, 1f, 0f)
-        if (spec.isSprinting && spec.isMoving) Matrix.rotateM(localMat, 0, 9f, 1f, 0f, 0f)
+        if (torsoPitchDeg != 0f) Matrix.rotateM(localMat, 0, torsoPitchDeg, 1f, 0f, 0f)
+        if (torsoRollDeg != 0f) Matrix.rotateM(localMat, 0, torsoRollDeg, 0f, 0f, 1f)
         Matrix.multiplyMM(torsoMat, 0, rootMat, 0, localMat, 0)
 
-        // Utility Belt + Brass Buckle + Magazine Belt Pouch (anchored at waist y = 0.0)
-        drawChild(torsoMat, meshes.beveledBox, 0f, 0.01f, 0f, 0.375f, 0.062f, 0.245f, r = leatherR, g = leatherG, b = leatherB, matId = MaterialIds.MAT_CLOTH)
-        drawChild(torsoMat, meshes.beveledBox, 0f, 0.01f, 0.124f, 0.078f, 0.052f, 0.024f, r = 0.66f, g = 0.56f, b = 0.32f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+        // Contoured Tactical Belt Ring + Brushed Brass Cobra Quick-Release Buckle
+        drawChild(torsoMat, meshes.cylinder, 0f, 0.008f, 0f, 0.378f, 0.058f, 0.254f, r = leatherR, g = leatherG, b = leatherB, matId = MaterialIds.MAT_CLOTH)
+        drawChild(torsoMat, meshes.beveledBox, 0f, 0.008f, 0.130f, 0.072f, 0.048f, 0.022f, r = 0.66f, g = 0.56f, b = 0.32f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
 
-        // Sculpted Athletic Torso with Zone Zero Crye-Style Tactical Combat Jacket!
-        drawChild(torsoMat, meshes.torso, 0f, 0.295f + breathe, 0f, 0.455f, 0.565f, 0.445f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
+        // Sculpted High-Res Athletic Torso with Tactical Ripstop Combat Jacket!
+        drawChild(torsoMat, meshes.torso, 0f, 0.295f + breathe, 0f, 0.458f, 0.568f, 0.448f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
 
-        // Tactical Stand-Up Zip Collar + Woven Tactical Shemagh Neck Scarf (Zone Zero Signature!)
-        drawChild(torsoMat, meshes.cylinder, 0f, 0.558f + breathe, 0.006f, 0.168f, 0.068f, 0.168f, rotX = 8f, r = shirt[0] * 0.78f, g = shirt[1] * 0.78f, b = shirt[2] * 0.78f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
-        drawChild(torsoMat, meshes.beveledBox, 0f, 0.515f + breathe, 0.088f, 0.162f, 0.072f, 0.076f, rotX = 16f, r = tie[0] * 0.65f + 0.12f, g = tie[1] * 0.65f + 0.12f, b = tie[2] * 0.65f + 0.12f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+        // Stand-Up Combat Collar + Draped Woven Tactical Shemagh Neck Scarf (Organic cylinder drape!)
+        drawChild(torsoMat, meshes.cylinder, 0f, 0.556f + breathe, 0.006f, 0.168f, 0.068f, 0.168f, rotX = 8f, r = shirt[0] * 0.78f, g = shirt[1] * 0.78f, b = shirt[2] * 0.78f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
+        drawChild(torsoMat, meshes.cylinder, 0f, 0.520f + breathe, 0.016f, 0.205f, 0.064f, 0.205f, rotX = 14f, r = tie[0] * 0.65f + 0.12f, g = tie[1] * 0.65f + 0.12f, b = tie[2] * 0.65f + 0.12f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
         if (spec.ultraDetail) {
-            // Dual Tactical Glowstick / Chem-Lights clipped on chest harness
-            drawChild(torsoMat, meshes.cylinder, -0.042f, 0.430f + breathe, 0.168f, 0.014f, 0.092f, 0.014f, rotZ = 14f, r = tie[0], g = tie[1], b = tie[2], matId = MaterialIds.MAT_VISOR_GLASS)
-            drawChild(torsoMat, meshes.cylinder, -0.022f, 0.426f + breathe, 0.168f, 0.014f, 0.086f, 0.014f, rotZ = 10f, r = 0.85f, g = 0.64f, b = 0.16f, matId = MaterialIds.MAT_VISOR_GLASS)
+            // Dual Tactical Glowstick / Chem-Lights clipped on upper chest MOLLE
+            drawChild(torsoMat, meshes.cylinder, -0.044f, 0.428f + breathe, 0.172f, 0.013f, 0.090f, 0.013f, rotZ = 14f, r = tie[0], g = tie[1], b = tie[2], matId = MaterialIds.MAT_VISOR_GLASS)
+            drawChild(torsoMat, meshes.cylinder, -0.024f, 0.424f + breathe, 0.172f, 0.013f, 0.084f, 0.013f, rotZ = 10f, r = 0.85f, g = 0.64f, b = 0.16f, matId = MaterialIds.MAT_VISOR_GLASS)
         }
 
         // ====================================================================
-        // 3. TEXTURED PUBG BALLISTIC PLATE CARRIER VEST (Lv1 / Lv2 / Lv3)
+        // 3. CONTOURED CRYE-STYLE BALLISTIC PLATE CARRIER VEST (Lv1 / Lv2 / Lv3)
         // ====================================================================
         val vestLvl = spec.armorLevel
         if (vestLvl > 0) {
             val (vr, vg, vb) = when (vestLvl) {
-                1 -> Triple(0.32f, 0.37f, 0.28f) // Lv1 Olive Police Kevlar
-                2 -> Triple(0.46f, 0.42f, 0.31f) // Lv2 Tan Military Plate Carrier
+                1 -> Triple(0.32f, 0.37f, 0.28f) // Lv1 Olive Patrol Kevlar
+                2 -> Triple(0.46f, 0.42f, 0.31f) // Lv2 Coyote Tan Crye JPC
                 else -> Triple(0.20f, 0.22f, 0.25f) // Lv3 Heavy Dark-Steel Spetsnaz Plate Carrier
             }
-            val depth = 0.265f + vestLvl * 0.018f
+            val vestScaleX = 0.465f + vestLvl * 0.015f
+            val vestScaleZ = 0.430f + vestLvl * 0.018f
             val vestMat = if (vestLvl == 3) MaterialIds.MAT_GUNMETAL else MaterialIds.MAT_CLOTH
-            // Front & Back Beveled Ballistic Ceramic Plates (textured with MOLLE webbing!)
-            drawChild(torsoMat, meshes.beveledBox, 0f, 0.295f + breathe, 0.068f, 0.345f + vestLvl * 0.015f, 0.360f, depth * 0.56f, r = vr, g = vg, b = vb, matId = vestMat, texId = textures.vestTex)
-            drawChild(torsoMat, meshes.beveledBox, 0f, 0.300f + breathe, -0.056f, 0.345f + vestLvl * 0.015f, 0.375f, depth * 0.52f, r = vr * 0.92f, g = vg * 0.92f, b = vb * 0.92f, matId = vestMat, texId = textures.vestTex)
-            // Side Cummerbund Straps
-            drawChild(torsoMat, meshes.beveledBox, 0f, 0.205f + breathe, 0f, 0.415f + vestLvl * 0.014f, 0.145f, depth * 0.78f, r = vr * 0.85f, g = vg * 0.85f, b = vb * 0.85f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
-            // Padded Ballistic Shoulder Harness Straps
-            drawChild(torsoMat, meshes.beveledBox, -0.135f, 0.495f + breathe, 0.01f, 0.072f, 0.105f, 0.20f, rotZ = 10f, r = vr * 0.86f, g = vg * 0.86f, b = vb * 0.86f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
-            drawChild(torsoMat, meshes.beveledBox, 0.135f, 0.495f + breathe, 0.01f, 0.072f, 0.105f, 0.20f, rotZ = -10f, r = vr * 0.86f, g = vg * 0.86f, b = vb * 0.86f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            // Seamless Ergonomic Wraparound Ballistic Plate Carrier (NO blocky front/back bricks!)
+            drawChild(torsoMat, meshes.plateCarrier, 0f, 0.285f + breathe, 0.008f, vestScaleX, 0.425f, vestScaleZ, r = vr, g = vg, b = vb, matId = vestMat, texId = textures.vestTex)
 
-            // 3 Beveled 5.56 STANAG Magazine Pouches across front chest
-            val pouchZ = 0.068f + depth * 0.30f
-            for (px in floatArrayOf(-0.105f, 0.0f, 0.105f)) {
-                drawChild(torsoMat, meshes.beveledBox, px, 0.195f + breathe, pouchZ, 0.082f, 0.132f, 0.054f, r = vr * 0.78f, g = vg * 0.78f, b = vb * 0.78f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            // Contoured Padded Shoulder Harness Straps hugging trapezius slope
+            drawChild(torsoMat, meshes.armorPad, -0.132f, 0.492f + breathe, 0.006f, 0.082f, 0.145f, 0.125f, rotX = -78f, rotZ = 10f, r = vr * 0.86f, g = vg * 0.86f, b = vb * 0.86f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            drawChild(torsoMat, meshes.armorPad, 0.132f, 0.492f + breathe, 0.006f, 0.082f, 0.145f, 0.125f, rotX = -78f, rotZ = -10f, r = vr * 0.86f, g = vg * 0.86f, b = vb * 0.86f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+
+            // 3 Contoured 5.56 STANAG Magazine Pouches seated tight against curved chest plate
+            val pouchZ = 0.176f + vestLvl * 0.009f
+            for (px in floatArrayOf(-0.098f, 0.0f, 0.098f)) {
+                val angleY = px * 85f
+                val zCurve = pouchZ - abs(px) * 0.14f
+                drawChild(torsoMat, meshes.beveledBox, px, 0.192f + breathe, zCurve, 0.078f, 0.128f, 0.048f, rotY = angleY, r = vr * 0.78f, g = vg * 0.78f, b = vb * 0.78f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
                 if (spec.ultraDetail) {
-                    drawChild(torsoMat, meshes.beveledBox, px, 0.262f + breathe, pouchZ, 0.048f, 0.034f, 0.030f, r = 0.20f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL)
+                    drawChild(torsoMat, meshes.beveledBox, px, 0.258f + breathe, zCurve, 0.044f, 0.032f, 0.026f, rotY = angleY, r = 0.20f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL)
                 }
             }
             if (spec.ultraDetail) {
-                // Tactical Walkie-Talkie Radio + Whip Antenna on Left Chest
-                drawChild(torsoMat, meshes.beveledBox, -0.148f, 0.405f + breathe, pouchZ - 0.012f, 0.058f, 0.108f, 0.042f, rotZ = 5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                drawChild(torsoMat, meshes.cylinder, -0.165f, 0.540f + breathe, pouchZ - 0.012f, 0.011f, 0.22f, 0.011f, rotX = -6f, rotZ = 8f, r = 0.10f, g = 0.10f, b = 0.12f, matId = MaterialIds.MAT_GUNMETAL)
+                // Tactical PRC-152 Radio + Whip Antenna on Left Upper Chest
+                drawChild(torsoMat, meshes.beveledBox, -0.142f, 0.398f + breathe, pouchZ - 0.022f, 0.054f, 0.104f, 0.038f, rotY = -16f, rotZ = 5f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+                drawChild(torsoMat, meshes.cylinder, -0.158f, 0.535f + breathe, pouchZ - 0.022f, 0.010f, 0.22f, 0.010f, rotX = -6f, rotZ = 8f, r = 0.10f, g = 0.10f, b = 0.12f, matId = MaterialIds.MAT_GUNMETAL)
                 // Clipped Olive M67 Frag Grenade on Right Pectoral
-                drawChild(torsoMat, meshes.sphere, 0.138f, 0.370f + breathe, pouchZ - 0.005f, 0.066f, 0.078f, 0.066f, r = 0.24f, g = 0.31f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
-                drawChild(torsoMat, meshes.beveledBox, 0.138f, 0.418f + breathe, pouchZ - 0.005f, 0.025f, 0.030f, 0.025f, r = 0.65f, g = 0.56f, b = 0.28f, matId = MaterialIds.MAT_GUNMETAL)
+                drawChild(torsoMat, meshes.sphere, 0.132f, 0.366f + breathe, pouchZ - 0.014f, 0.064f, 0.076f, 0.064f, r = 0.24f, g = 0.31f, b = 0.20f, matId = MaterialIds.MAT_GUNMETAL)
+                drawChild(torsoMat, meshes.beveledBox, 0.132f, 0.414f + breathe, pouchZ - 0.014f, 0.022f, 0.028f, 0.022f, r = 0.65f, g = 0.56f, b = 0.28f, matId = MaterialIds.MAT_GUNMETAL)
             }
             if (vestLvl == 3) {
-                // Heavy Lv3 Throat Guard Collar + Armored Deltoid Pauldrons
-                drawChild(torsoMat, meshes.beveledBox, 0f, 0.525f + breathe, -0.02f, 0.245f, 0.068f, 0.195f, r = 0.20f, g = 0.22f, b = 0.25f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                drawChild(torsoMat, meshes.beveledBox, -0.238f, 0.468f + breathe, 0f, 0.095f, 0.135f, 0.165f, rotZ = 16f, r = 0.19f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                drawChild(torsoMat, meshes.beveledBox, 0.238f, 0.468f + breathe, 0f, 0.095f, 0.135f, 0.165f, rotZ = -16f, r = 0.19f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+                // Curved Lv3 Ballistic Throat Guard Collar + Curved Ergonomic Deltoid Pauldrons!
+                drawChild(torsoMat, meshes.cylinder, 0f, 0.522f + breathe, -0.008f, 0.236f, 0.066f, 0.215f, r = 0.20f, g = 0.22f, b = 0.25f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+                drawChild(torsoMat, meshes.armorPad, -0.248f, 0.464f + breathe, 0.005f, 0.185f, 0.165f, 0.095f, rotY = -90f, rotX = -14f, r = 0.19f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+                drawChild(torsoMat, meshes.armorPad, 0.248f, 0.464f + breathe, 0.005f, 0.185f, 0.165f, 0.095f, rotY = 90f, rotX = -14f, r = 0.19f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
             }
         }
 
         // ====================================================================
-        // 4. ORIGINAL ZONE ZERO HIP GEAR: COMBAT KNIFE SHEATH + DUMP POUCH + BACKPACK + SLUNG K-98
+        // 4. ZONE ZERO HIP GEAR + SCULPTED ORGANIC ASSAULT RUCKSACK + SLUNG K-98
         // ====================================================================
         val holdingShieldInHand = spec.isLobbyHeroPose && spec.lobbyWeaponPose == LobbyWeaponPose.SHIELD
         if (spec.ultraDetail) {
             // Kydex Tactical Breach Knife Sheath + Knurled Handle angled on left utility hip
-            drawChild(torsoMat, meshes.beveledBox, -0.195f, 0.015f, -0.055f, 0.036f, 0.195f, 0.054f, rotX = 22f, rotZ = 14f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-            drawChild(torsoMat, meshes.cylinder, -0.188f, 0.135f, -0.020f, 0.032f, 0.105f, 0.036f, rotX = 22f, rotZ = 14f, r = 0.24f, g = 0.22f, b = 0.18f, matId = MaterialIds.MAT_CLOTH)
-            // Rear Roll-Up Tactical Dump Pouch on Belt
-            drawChild(torsoMat, meshes.beveledBox, -0.085f, 0.01f, -0.145f, 0.135f, 0.145f, 0.072f, r = 0.22f, g = 0.24f, b = 0.20f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            drawChild(torsoMat, meshes.beveledBox, -0.195f, 0.015f, -0.055f, 0.032f, 0.188f, 0.048f, rotX = 22f, rotZ = 14f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(torsoMat, meshes.cylinder, -0.188f, 0.132f, -0.020f, 0.030f, 0.102f, 0.034f, rotX = 22f, rotZ = 14f, r = 0.24f, g = 0.22f, b = 0.18f, matId = MaterialIds.MAT_CLOTH)
+            // Contoured Rear Tactical Dump Pouch on Belt
+            drawChild(torsoMat, meshes.backpack, -0.088f, 0.008f, -0.148f, 0.145f, 0.155f, 0.092f, r = 0.22f, g = 0.24f, b = 0.20f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
         }
 
-        // Tactical Backpack (Lv0 Hydration -> Lv1 Tan -> Lv2 Olive Rucksack -> Lv3 Heavy Spec-Ops Pack)
+        // Sculpted Organic Military Assault Rucksack (NO boxy Minecraft cube on player's back!)
         val packLvl = spec.backpackLevel
         val packScale = 0.78f + packLvl * 0.14f
         val (pr, pg, pb) = when (packLvl) {
@@ -467,45 +507,46 @@ class SoldierRenderer(
             2 -> Triple(0.27f, 0.34f, 0.22f)
             else -> Triple(0.19f, 0.21f, 0.24f)
         }
-        val packZ = -0.205f - packLvl * 0.016f
-        drawChild(torsoMat, meshes.beveledBox, 0f, 0.32f + breathe, packZ, 0.29f * packScale, 0.39f * packScale, 0.15f * packScale, r = pr, g = pg, b = pb, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+        val packZ = -0.195f - packLvl * 0.015f
+        drawChild(torsoMat, meshes.backpack, 0f, 0.315f + breathe, packZ, 0.35f * packScale, 0.46f * packScale, 0.22f * packScale, r = pr, g = pg, b = pb, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
         if (spec.ultraDetail) {
-            drawChild(torsoMat, meshes.beveledBox, 0f, 0.46f + breathe, packZ - 0.015f, 0.30f * packScale, 0.095f * packScale, 0.16f * packScale, rotX = 10f, r = pr * 0.86f, g = pg * 0.86f, b = pb * 0.86f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
-            drawChild(torsoMat, meshes.beveledBox, 0f, 0.21f + breathe, packZ - 0.072f * packScale, 0.23f * packScale, 0.14f * packScale, 0.068f * packScale, r = pr * 0.78f, g = pg * 0.78f, b = pb * 0.78f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
-            drawChild(torsoMat, meshes.beveledBox, -0.072f * packScale, 0.32f + breathe, packZ - 0.078f * packScale, 0.030f, 0.30f * packScale, 0.020f, r = 0.12f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_GUNMETAL)
-            drawChild(torsoMat, meshes.beveledBox, 0.072f * packScale, 0.32f + breathe, packZ - 0.078f * packScale, 0.030f, 0.30f * packScale, 0.020f, r = 0.12f, g = 0.12f, b = 0.13f, matId = MaterialIds.MAT_GUNMETAL)
-            // Routed Hydration Pack Tube arching over right shoulder strap
-            drawChild(torsoMat, meshes.cylinder, 0.142f, 0.520f + breathe, -0.02f, 0.018f, 0.22f, 0.018f, rotX = 82f, r = 0.18f, g = 0.20f, b = 0.17f, matId = MaterialIds.MAT_CLOTH)
-            drawChild(torsoMat, meshes.cylinder, 0.142f, 0.435f + breathe, 0.125f, 0.017f, 0.16f, 0.017f, rotX = 12f, r = 0.18f, g = 0.20f, b = 0.17f, matId = MaterialIds.MAT_CLOTH)
+            // Contoured Lower Cargo Pocket & Rolled Tactical Sleeping Mat strapped beneath rucksack
+            drawChild(torsoMat, meshes.backpack, 0f, 0.205f + breathe, packZ - 0.072f * packScale, 0.24f * packScale, 0.17f * packScale, 0.11f * packScale, r = pr * 0.80f, g = pg * 0.80f, b = pb * 0.80f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            drawChild(torsoMat, meshes.cylinder, 0f, 0.105f + breathe, packZ - 0.025f * packScale, 0.086f * packScale, 0.30f * packScale, 0.086f * packScale, rotZ = 90f, r = pr * 0.72f, g = pg * 0.74f, b = pb * 0.68f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
+            // Side Cylindrical Canteen / Utility Pouches
+            drawChild(torsoMat, meshes.cylinder, -0.155f * packScale, 0.255f + breathe, packZ - 0.018f, 0.076f * packScale, 0.165f * packScale, 0.076f * packScale, r = pr * 0.82f, g = pg * 0.82f, b = pb * 0.82f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            drawChild(torsoMat, meshes.cylinder, 0.155f * packScale, 0.255f + breathe, packZ - 0.018f, 0.076f * packScale, 0.165f * packScale, 0.076f * packScale, r = pr * 0.82f, g = pg * 0.82f, b = pb * 0.82f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+            // Routed Hydration Pack Tube arching smoothly over right shoulder strap
+            drawChild(torsoMat, meshes.cylinder, 0.142f, 0.518f + breathe, -0.02f, 0.017f, 0.22f, 0.017f, rotX = 82f, r = 0.18f, g = 0.20f, b = 0.17f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(torsoMat, meshes.cylinder, 0.142f, 0.435f + breathe, 0.125f, 0.016f, 0.16f, 0.016f, rotX = 12f, r = 0.18f, g = 0.20f, b = 0.17f, matId = MaterialIds.MAT_CLOTH)
         }
 
         // Slung Secondary Kar98k Sniper Rifle angled diagonally across the backpack!
         if (spec.hasSecondaryWeapon) {
-            val slingZ = packZ - 0.088f * packScale - 0.028f
-            drawChild(torsoMat, meshes.cylinder, 0.05f, 0.38f + breathe, slingZ, 0.038f, 0.98f, 0.038f, rotZ = -34f, r = 0.20f, g = 0.22f, b = 0.25f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-            drawChild(torsoMat, meshes.beveledBox, -0.02f, 0.27f + breathe, slingZ - 0.01f, 0.064f, 0.36f, 0.074f, rotZ = -34f, r = 0.38f, g = 0.24f, b = 0.14f, matId = MaterialIds.MAT_WOOD_CRATE)
+            val slingZ = packZ - 0.105f * packScale - 0.025f
+            drawChild(torsoMat, meshes.cylinder, 0.05f, 0.38f + breathe, slingZ, 0.036f, 0.98f, 0.036f, rotZ = -34f, r = 0.20f, g = 0.22f, b = 0.25f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(torsoMat, meshes.beveledBox, -0.02f, 0.27f + breathe, slingZ - 0.01f, 0.058f, 0.36f, 0.068f, rotZ = -34f, r = 0.38f, g = 0.24f, b = 0.14f, matId = MaterialIds.MAT_WOOD_CRATE)
             if (spec.ultraDetail) {
-                drawChild(torsoMat, meshes.cylinder, 0.04f, 0.42f + breathe, slingZ - 0.052f, 0.044f, 0.24f, 0.044f, rotZ = -34f, r = 0.13f, g = 0.14f, b = 0.16f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+                drawChild(torsoMat, meshes.cylinder, 0.04f, 0.42f + breathe, slingZ - 0.050f, 0.042f, 0.24f, 0.042f, rotZ = -34f, r = 0.13f, g = 0.14f, b = 0.16f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
             }
         }
 
         // ====================================================================
-        // 5. SCULPTED REALISTIC HUMAN HEAD, PAINTED FACE, SWEPT HAIR & ALTYN HELMET
+        // 5. SCULPTED REALISTIC HUMAN HEAD, PAINTED FACE, SWEPT HAIR & HELMET
         // ====================================================================
-        // Neck & Head Counter-Rotation (gazing steadily toward camera in Lobby!)
-        val headYawOffset = -torsoTwistDeg * 0.88f + sin(spec.idleTime * 0.7f) * 2.2f
-        val headPitchOffset = if (spec.isLobbyHeroPose) -2f else 0f
+        val headYawOffset = -torsoTwistDeg * 0.88f + sin(spec.idleTime * 0.7f) * 2.4f
+        val headPitchOffset = (if (spec.isLobbyHeroPose) -2f else -torsoPitchDeg * 0.55f) + sin(spec.idleTime * 1.1f) * 0.8f
         Matrix.setIdentityM(localMat, 0)
         Matrix.translateM(localMat, 0, 0f, 0.595f + breathe, 0.008f)
         Matrix.rotateM(localMat, 0, headYawOffset, 0f, 1f, 0f)
         Matrix.rotateM(localMat, 0, headPitchOffset, 1f, 0f, 0f)
         Matrix.multiplyMM(headMat, 0, torsoMat, 0, localMat, 0)
 
-        // Muscular Neck Cylinder
-        drawChild(headMat, meshes.cylinder, 0f, -0.025f, 0f, 0.115f, 0.135f, 0.115f, r = skinR * 0.92f, g = skinG * 0.92f, b = skinB * 0.92f, matId = MaterialIds.MAT_SKIN)
+        // Muscular Sternocleidomastoid Neck Cylinder
+        drawChild(headMat, meshes.cylinder, 0f, -0.025f, 0f, 0.116f, 0.136f, 0.116f, r = skinR * 0.92f, g = skinG * 0.92f, b = skinB * 0.92f, matId = MaterialIds.MAT_SKIN)
 
-        // Sculpted Realistic Human Head with 512x512 Painted Male Survivor Face Texture!
-        drawChild(headMat, meshes.head, 0f, 0.118f, 0.008f, 0.215f, 0.252f, 0.228f, r = 1.0f, g = 1.0f, b = 1.0f, matId = MaterialIds.MAT_SKIN, texId = textures.faceTex)
+        // Sculpted High-Res Realistic Human Head with 1024x1024 Painted Survivor Face Texture!
+        drawChild(headMat, meshes.head, 0f, 0.118f, 0.008f, 0.218f, 0.254f, 0.232f, r = 1.0f, g = 1.0f, b = 1.0f, matId = MaterialIds.MAT_SKIN, texId = textures.faceTex)
         if (spec.ultraDetail) {
             // Subtle Sculpted Ears
             drawChild(headMat, meshes.sphere, -0.092f, 0.105f, 0.0f, 0.032f, 0.058f, 0.036f, r = skinR * 0.90f, g = skinG * 0.90f, b = skinB * 0.90f, matId = MaterialIds.MAT_SKIN)
@@ -514,8 +555,8 @@ class SoldierRenderer(
 
         // ComTac Tactical Ear-Pro Headset + Boom Mic (Visible on Face, Recon & Spec-Ops!)
         if (spec.ultraDetail && spec.helmetLevel < 3) {
-            drawChild(headMat, meshes.beveledBox, -0.112f, 0.108f, 0.002f, 0.042f, 0.082f, 0.068f, r = 0.19f, g = 0.21f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-            drawChild(headMat, meshes.beveledBox, 0.112f, 0.108f, 0.002f, 0.042f, 0.082f, 0.068f, r = 0.19f, g = 0.21f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(headMat, meshes.sphere, -0.108f, 0.108f, 0.002f, 0.044f, 0.086f, 0.072f, r = 0.19f, g = 0.21f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(headMat, meshes.sphere, 0.108f, 0.108f, 0.002f, 0.044f, 0.086f, 0.072f, r = 0.19f, g = 0.21f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
             // Boom mic curving around left cheek
             drawChild(headMat, meshes.cylinder, -0.088f, 0.068f, 0.068f, 0.010f, 0.095f, 0.010f, rotX = 76f, rotZ = -34f, r = 0.12f, g = 0.13f, b = 0.14f, matId = MaterialIds.MAT_GUNMETAL)
             drawChild(headMat, meshes.sphere, -0.048f, 0.056f, 0.112f, 0.022f, 0.018f, 0.024f, r = 0.10f, g = 0.10f, b = 0.11f, matId = MaterialIds.MAT_CLOTH)
@@ -524,10 +565,10 @@ class SoldierRenderer(
         // Original Zone Zero Modular Ballistic Headgear: FACE / LV.1 RECON / LV.2 FAST SPEC-OPS / LV.3 VANGUARD NVG!
         when (spec.helmetLevel) {
             0 -> {
-                // Sculpted Layered Hair Cap + ComTac Headband Strap
-                drawChild(headMat, meshes.hair, 0f, 0.128f, 0.004f, 0.224f, 0.252f, 0.236f, r = 0.20f, g = 0.15f, b = 0.11f, matId = MaterialIds.MAT_CLOTH, texId = textures.hairTex)
+                // Sculpted Layered Hair Cap + Curved ComTac Headband Strap
+                drawChild(headMat, meshes.hair, 0f, 0.128f, 0.004f, 0.226f, 0.254f, 0.238f, r = 0.20f, g = 0.15f, b = 0.11f, matId = MaterialIds.MAT_CLOTH, texId = textures.hairTex)
                 if (spec.ultraDetail) {
-                    drawChild(headMat, meshes.beveledBox, 0f, 0.252f, 0.002f, 0.228f, 0.022f, 0.036f, r = 0.14f, g = 0.15f, b = 0.16f, matId = MaterialIds.MAT_CLOTH)
+                    drawChild(headMat, meshes.armorPad, 0f, 0.250f, 0.002f, 0.228f, 0.036f, 0.060f, rotX = -90f, r = 0.14f, g = 0.15f, b = 0.16f, matId = MaterialIds.MAT_CLOTH)
                 }
             }
             1 -> {
@@ -538,38 +579,31 @@ class SoldierRenderer(
             2 -> {
                 // Lv2 SPEC-OPS: High-Cut FAST Ops-Core Ballistic Helmet + ARC Side Rails + NVG Shroud + Goggles
                 drawChild(headMat, meshes.altynHelmet, 0f, 0.140f, 0.004f, 0.286f, 0.265f, 0.294f, r = 0.25f, g = 0.28f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                // Front Wilcox NVG Shroud + Side ARC Rails
                 drawChild(headMat, meshes.beveledBox, 0f, 0.188f, 0.144f, 0.056f, 0.062f, 0.030f, rotX = -14f, r = 0.14f, g = 0.15f, b = 0.17f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
                 drawChild(headMat, meshes.beveledBox, -0.138f, 0.148f, 0.018f, 0.022f, 0.036f, 0.125f, r = 0.16f, g = 0.17f, b = 0.19f, matId = MaterialIds.MAT_GUNMETAL)
                 drawChild(headMat, meshes.beveledBox, 0.138f, 0.148f, 0.018f, 0.022f, 0.036f, 0.125f, r = 0.16f, g = 0.17f, b = 0.19f, matId = MaterialIds.MAT_GUNMETAL)
-                // Tinted Forehead Goggles
                 drawChild(headMat, meshes.altynVisor, 0f, 0.162f, 0.018f, 0.284f, 0.062f, 0.292f, rotX = -8f, r = 0.06f, g = 0.13f, b = 0.20f, matId = MaterialIds.MAT_VISOR_GLASS)
             }
             else -> {
                 // Lv3 ZONE ZERO VANGUARD HELMET:
-                // Matte titanium high-cut shell + Dual-Tube Panoramic NVG mount + Armored Chin Mandible + Cyan-Tinted Reflective Visor!
                 drawChild(headMat, meshes.altynHelmet, 0f, 0.138f, 0.002f, 0.302f, 0.288f, 0.312f, r = 0.19f, g = 0.21f, b = 0.24f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                // Sculpted Armored Lower Jaw Mandible Guard
                 drawChild(headMat, meshes.altynVisor, 0f, 0.062f, 0.016f, 0.292f, 0.098f, 0.304f, rotX = 8f, r = 0.22f, g = 0.24f, b = 0.27f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                // Sleek Curved Tactical Ballistic Visor with Cyan Anti-Glare Tint
                 drawChild(headMat, meshes.altynVisor, 0f, 0.122f, 0.024f, 0.288f, 0.072f, 0.310f, rotX = 2f, r = 0.06f, g = 0.26f, b = 0.36f, matId = MaterialIds.MAT_VISOR_GLASS)
                 if (spec.ultraDetail) {
-                    // Flipped-Up Dual-Tube Night Vision Goggles (NVG) mounted on forehead shroud!
                     drawChild(headMat, meshes.beveledBox, 0f, 0.204f, 0.136f, 0.068f, 0.056f, 0.044f, rotX = -18f, r = 0.14f, g = 0.15f, b = 0.18f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
                     for (nx in floatArrayOf(-0.044f, 0.044f)) {
                         drawChild(headMat, meshes.cylinder, nx, 0.236f, 0.152f, 0.046f, 0.105f, 0.046f, rotX = 52f, r = 0.12f, g = 0.13f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
                         drawChild(headMat, meshes.cylinder, nx, 0.266f, 0.194f, 0.038f, 0.016f, 0.038f, rotX = 52f, r = 0.06f, g = 0.56f, b = 0.68f, matId = MaterialIds.MAT_VISOR_GLASS)
                     }
-                    // Side ARC Mount Rails & Counterweight Battery Pack at rear of helmet
                     drawChild(headMat, meshes.beveledBox, -0.150f, 0.130f, 0.022f, 0.024f, 0.042f, 0.118f, r = 0.28f, g = 0.30f, b = 0.34f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
                     drawChild(headMat, meshes.beveledBox, 0.150f, 0.130f, 0.022f, 0.024f, 0.042f, 0.118f, r = 0.28f, g = 0.30f, b = 0.34f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-                    drawChild(headMat, meshes.beveledBox, 0f, 0.115f, -0.154f, 0.095f, 0.062f, 0.038f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
+                    drawChild(headMat, meshes.backpack, 0f, 0.115f, -0.154f, 0.098f, 0.066f, 0.048f, r = 0.15f, g = 0.16f, b = 0.18f, matId = MaterialIds.MAT_CLOTH, texId = textures.vestTex)
                 }
             }
         }
 
         // ====================================================================
-        // 6. WEAPON RIG & 2-BONE ANALYTICAL IK ARMS (100% LOCKED GRIP!)
+        // 6. WEAPON RIG & 2-BONE ANALYTICAL IK ARMS WITH SCULPTED HANDS!
         // ====================================================================
         val effectiveWeapon = when {
             holdingShieldInHand -> null
@@ -588,7 +622,6 @@ class SoldierRenderer(
         val handLX: Float; val handLY: Float; val handLZ: Float
 
         if (holdingShieldInHand) {
-            // Zone Zero Tactical Breach Shield + Sidearm Ready Pose!
             handLX = -0.205f; handLY = 0.285f + breathe; handLZ = 0.295f
             handRX = 0.235f; handRY = 0.195f + breathe; handRZ = 0.225f
 
@@ -597,25 +630,25 @@ class SoldierRenderer(
             Matrix.rotateM(localMat, 0, 26f, 0f, 1f, 0f)
             Matrix.rotateM(localMat, 0, -6f, 1f, 0f, 0f)
             Matrix.multiplyMM(weaponMat, 0, torsoMat, 0, localMat, 0)
-            // Matte Carbon-Steel Ballistic Breach Shield + Reinforced Viewport + Side Rivets
             drawChild(weaponMat, meshes.beveledBox, 0f, 0f, 0f, 0.44f, 0.72f, 0.042f, r = 0.16f, g = 0.18f, b = 0.21f, matId = MaterialIds.MAT_CAST_IRON, texId = textures.metalWearTex)
             drawChild(weaponMat, meshes.beveledBox, 0f, 0.18f, 0.018f, 0.26f, 0.095f, 0.024f, r = 0.07f, g = 0.26f, b = 0.36f, matId = MaterialIds.MAT_VISOR_GLASS)
             drawChild(weaponMat, meshes.beveledBox, 0f, -0.14f, 0.020f, 0.30f, 0.045f, 0.014f, r = tie[0], g = tie[1], b = tie[2], matId = MaterialIds.MAT_GUNMETAL)
         } else if (effectiveWeapon != null) {
+            val weaponSwayY = if (spec.isMoving && spec.alive) -abs(strideSin) * 0.014f else sin(spec.idleTime * 1.4f) * 0.005f
+            val weaponSwayX = if (spec.isMoving && spec.alive) strideSin * 0.018f else cos(spec.idleTime * 0.9f) * 0.004f
             Matrix.setIdentityM(localMat, 0)
             if (spec.isLobbyHeroPose) {
-                Matrix.translateM(localMat, 0, 0.035f, 0.255f + breathe, 0.265f)
-                Matrix.rotateM(localMat, 0, -52f, 0f, 1f, 0f)
+                Matrix.translateM(localMat, 0, 0.035f + weaponSwayX, 0.255f + breathe + weaponSwayY, 0.265f)
+                Matrix.rotateM(localMat, 0, -52f + sin(spec.idleTime * 0.8f) * 1.2f, 0f, 1f, 0f)
                 Matrix.rotateM(localMat, 0, 14f, 1f, 0f, 0f)
                 Matrix.rotateM(localMat, 0, 6f, 0f, 0f, 1f)
             } else {
                 val aimLift = if (spec.isAiming || spec.isShooting) 0.055f else 0f
-                Matrix.translateM(localMat, 0, 0.135f, 0.305f + breathe + aimLift, 0.315f + recoilKick)
-                Matrix.rotateM(localMat, 0, if (spec.isAiming) 6f else -14f, 0f, 1f, 0f)
+                val sprintCant = if (spec.isSprinting && !spec.isAiming && !spec.isShooting) -24f else 0f
+                Matrix.translateM(localMat, 0, 0.135f + weaponSwayX, 0.305f + breathe + aimLift + weaponSwayY, 0.315f + recoilKick)
+                Matrix.rotateM(localMat, 0, (if (spec.isAiming) 6f else -14f) + sprintCant, 0f, 1f, 0f)
                 Matrix.rotateM(localMat, 0, (if (spec.isAiming) -2f else 6f) - spec.aimPitchDeg * 0.65f, 1f, 0f, 0f)
             }
-            // Transform exact weapon grip anchors into Torso Local Space for 100% locked IK!
-            // Pistol grip local = (0, -0.075, -0.095), Foregrip/Handguard local = (0, -0.035, +0.235)
             tmpVec[0] = 0f; tmpVec[1] = -0.075f; tmpVec[2] = -0.095f; tmpVec[3] = 1f
             Matrix.multiplyMV(outVec, 0, localMat, 0, tmpVec, 0)
             handRX = outVec[0]; handRY = outVec[1]; handRZ = outVec[2]
@@ -627,10 +660,9 @@ class SoldierRenderer(
             Matrix.multiplyMM(weaponMat, 0, torsoMat, 0, localMat, 0)
             drawDetailedWeapon(weaponMat, effectiveWeapon, spec.hasScope, spec.isSilenced, spec.ultraDetail, ::drawChild)
         } else {
-            // Unarmed Natural Athletic Arm Swing
-            val swing = if (spec.alive && spec.isMoving) sin(spec.animTime) * 0.24f else 0f
-            handRX = 0.255f; handRY = 0.02f + breathe; handRZ = -swing
-            handLX = -0.255f; handLY = 0.02f + breathe; handLZ = swing
+            val swing = if (spec.alive && spec.isMoving) strideSin * (if (spec.isSprinting) 0.32f else 0.22f) else 0f
+            handRX = 0.255f; handRY = 0.02f + breathe + max(0f, -swing) * 0.18f; handRZ = -swing
+            handLX = -0.255f; handLY = 0.02f + breathe + max(0f, swing) * 0.18f; handLZ = swing
         }
 
         // Solve Exact 2-Bone IK for Right & Left Elbows in Torso Local Space!
@@ -639,34 +671,33 @@ class SoldierRenderer(
         solveTwoBoneIK(shRX, shRY, shRZ, handRX, handRY, handRZ, 0.46f, 0.16f, -0.18f, upperArmLen, forearmLen, elbowR)
         solveTwoBoneIK(shLX, shLY, shLZ, handLX, handLY, handLZ, -0.44f, 0.12f, 0.04f, upperArmLen, forearmLen, elbowL)
 
-        // Rounded Deltoid Caps + Tactical Sleeve Insignia Patch
-        drawChild(torsoMat, meshes.sphere, shRX, shRY, shRZ, 0.145f, 0.145f, 0.145f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
-        drawChild(torsoMat, meshes.sphere, shLX, shLY, shLZ, 0.145f, 0.145f, 0.145f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
+        // Rounded Anatomical Deltoid Caps + Contoured Sleeve Insignia Patch
+        drawChild(torsoMat, meshes.sphere, shRX, shRY, shRZ, 0.146f, 0.146f, 0.146f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
+        drawChild(torsoMat, meshes.sphere, shLX, shLY, shLZ, 0.146f, 0.146f, 0.146f, r = shirt[0], g = shirt[1], b = shirt[2], matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
         if (spec.ultraDetail) {
-            drawChild(torsoMat, meshes.beveledBox, shLX - 0.072f, shLY - 0.028f, shLZ, 0.014f, 0.056f, 0.072f, rotZ = 10f, r = tie[0] * 0.85f, g = tie[1] * 0.85f, b = tie[2] * 0.85f, matId = MaterialIds.MAT_CLOTH)
+            drawChild(torsoMat, meshes.armorPad, shLX - 0.070f, shLY - 0.028f, shLZ, 0.072f, 0.056f, 0.020f, rotY = -90f, rotZ = 10f, r = tie[0] * 0.85f, g = tie[1] * 0.85f, b = tie[2] * 0.85f, matId = MaterialIds.MAT_CLOTH)
         }
 
-        // Right Arm: Rolled Shirt Upper Sleeve -> Muscular Tanned Forearm -> Tactical Gloved Hand
-        drawBone(torsoMat, meshes.upperArm, shRX, shRY, shRZ, elbowR[0], elbowR[1], elbowR[2], 0.120f, 0.120f, shirt[0], shirt[1], shirt[2], MaterialIds.MAT_CLOTH, textures.shirtTex)
+        // Right Arm: Rolled Sleeve -> Muscular Tanned Forearm -> Sculpted Tactical Gloved Hand
+        drawBone(torsoMat, meshes.upperArm, shRX, shRY, shRZ, elbowR[0], elbowR[1], elbowR[2], 0.122f, 0.122f, shirt[0], shirt[1], shirt[2], MaterialIds.MAT_CLOTH, textures.shirtTex)
         if (spec.ultraDetail) {
             drawChild(torsoMat, meshes.sphere, elbowR[0], elbowR[1], elbowR[2], 0.105f, 0.105f, 0.105f, r = shirt[0] * 0.90f, g = shirt[1] * 0.90f, b = shirt[2] * 0.90f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
         }
-        drawBone(torsoMat, meshes.forearm, elbowR[0], elbowR[1], elbowR[2], handRX, handRY, handRZ, 0.095f, 0.095f, skinR, skinG, skinB, MaterialIds.MAT_SKIN)
-        drawChild(torsoMat, meshes.beveledBox, handRX, handRY, handRZ, 0.068f, 0.076f, 0.088f, r = gloveR, g = gloveG, b = gloveB, matId = MaterialIds.MAT_CLOTH)
+        drawBone(torsoMat, meshes.forearm, elbowR[0], elbowR[1], elbowR[2], handRX, handRY, handRZ, 0.096f, 0.096f, skinR, skinG, skinB, MaterialIds.MAT_SKIN)
+        drawChild(torsoMat, meshes.hand, handRX, handRY, handRZ, 0.088f, 0.108f, 0.095f, rotX = 72f, rotY = -12f, r = gloveR, g = gloveG, b = gloveB, matId = MaterialIds.MAT_CLOTH)
 
-        // Left Arm: Rolled Shirt Upper Sleeve -> Muscular Forearm + Tactical Wrist GPS Unit -> Gloved Hand
-        drawBone(torsoMat, meshes.upperArm, shLX, shLY, shLZ, elbowL[0], elbowL[1], elbowL[2], 0.120f, 0.120f, shirt[0], shirt[1], shirt[2], MaterialIds.MAT_CLOTH, textures.shirtTex)
+        // Left Arm: Rolled Sleeve -> Muscular Forearm + Tactical Wrist GPS -> Sculpted Gloved Hand
+        drawBone(torsoMat, meshes.upperArm, shLX, shLY, shLZ, elbowL[0], elbowL[1], elbowL[2], 0.122f, 0.122f, shirt[0], shirt[1], shirt[2], MaterialIds.MAT_CLOTH, textures.shirtTex)
         if (spec.ultraDetail) {
             drawChild(torsoMat, meshes.sphere, elbowL[0], elbowL[1], elbowL[2], 0.105f, 0.105f, 0.105f, r = shirt[0] * 0.90f, g = shirt[1] * 0.90f, b = shirt[2] * 0.90f, matId = MaterialIds.MAT_CLOTH, texId = textures.shirtTex)
-            // Spec-Ops Forearm Wrist-Mounted Tactical GPS Computer with Cyan Screen
             val wx = elbowL[0] * 0.24f + handLX * 0.76f
             val wy = elbowL[1] * 0.24f + handLY * 0.76f
             val wz = elbowL[2] * 0.24f + handLZ * 0.76f
-            drawChild(torsoMat, meshes.beveledBox, wx, wy, wz, 0.086f, 0.072f, 0.096f, r = 0.12f, g = 0.13f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
-            drawChild(torsoMat, meshes.beveledBox, wx - 0.008f, wy + 0.032f, wz + 0.005f, 0.056f, 0.016f, 0.064f, r = 0.08f, g = 0.72f, b = 0.88f, matId = MaterialIds.MAT_VISOR_GLASS)
+            drawChild(torsoMat, meshes.cylinder, wx, wy, wz, 0.088f, 0.056f, 0.088f, r = 0.12f, g = 0.13f, b = 0.15f, matId = MaterialIds.MAT_GUNMETAL, texId = textures.metalWearTex)
+            drawChild(torsoMat, meshes.beveledBox, wx - 0.008f, wy + 0.032f, wz + 0.005f, 0.052f, 0.014f, 0.060f, r = 0.08f, g = 0.72f, b = 0.88f, matId = MaterialIds.MAT_VISOR_GLASS)
         }
-        drawBone(torsoMat, meshes.forearm, elbowL[0], elbowL[1], elbowL[2], handLX, handLY, handLZ, 0.095f, 0.095f, skinR, skinG, skinB, MaterialIds.MAT_SKIN)
-        drawChild(torsoMat, meshes.beveledBox, handLX, handLY, handLZ, 0.070f, 0.074f, 0.088f, r = gloveR, g = gloveG, b = gloveB, matId = MaterialIds.MAT_CLOTH)
+        drawBone(torsoMat, meshes.forearm, elbowL[0], elbowL[1], elbowL[2], handLX, handLY, handLZ, 0.096f, 0.096f, skinR, skinG, skinB, MaterialIds.MAT_SKIN)
+        drawChild(torsoMat, meshes.hand, handLX, handLY, handLZ, 0.088f, 0.108f, 0.095f, rotX = 72f, rotY = 12f, r = gloveR, g = gloveG, b = gloveB, matId = MaterialIds.MAT_CLOTH)
 
         // ====================================================================
         // 7. MULTI-CELL RECTANGULAR RAM-AIR MILITARY PARACHUTE & 4 SUSPENSION RISERS

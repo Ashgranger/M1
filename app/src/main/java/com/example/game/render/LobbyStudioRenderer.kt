@@ -128,12 +128,12 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         drawFullscreenBackdrop(hdrOutputFlag, hdrScaleVal)
 
         // 2. 3-Point Cinema Studio Lighting Pass (calibrated for linear-space Cook-Torrance PBR + ACES)
-        val sunDir = floatArrayOf(0.54f, 0.62f, 0.56f)
+        val sunDir = floatArrayOf(0.56f, 0.60f, 0.57f)
         GLES30.glUseProgram(litProgram)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(litProgram, "uLightViewProj"), 1, false, identityMat, 0)
         GLES30.glUniform3fv(GLES30.glGetUniformLocation(litProgram, "uSunDir"), 1, sunDir, 0)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uSunColor"), 1.18f, 1.05f, 0.90f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uAmbient"), 0.42f)
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uSunColor"), 1.24f, 1.08f, 0.92f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uAmbient"), 0.44f)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uFogColor"), 0.08f, 0.10f, 0.14f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFogMaxDist"), 0f)
         GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uCamPos"), camX, camY, camZ)
@@ -141,14 +141,16 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFlashlightOn"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uShadowsEnabled"), 1f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uShadowMapActive"), 0f)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uRimColor"), 0.52f, 0.80f, 1.0f)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.56f)
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(litProgram, "uRimColor"), 0.56f, 0.84f, 1.0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uRimStrength"), 0.62f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uUseTex"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWorldTexScale"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uWetness"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uFogDensity"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uOvercast"), 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uLightningFlash"), 0f)
+        val uTimeLoc = GLES30.glGetUniformLocation(litProgram, "uTime")
+        if (uTimeLoc >= 0) GLES30.glUniform1f(uTimeLoc, elapsedSec)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uHdrOutput"), hdrOutputFlag)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(litProgram, "uHdrScale"), hdrScaleVal)
 
@@ -209,9 +211,9 @@ class LobbyStudioRenderer(private val context: Context) : GLSurfaceView.Renderer
                 lightningFlash = 0f,
                 isNight = false,
                 volSteps = 10,
-                bloomIntensity = 0.28f,
-                exposure = 1.06f,
-                vignetteStrength = 0.16f,
+                bloomIntensity = 0.26f,
+                exposure = 1.12f,
+                vignetteStrength = 0.14f,
                 studioMode = true
             )
         }

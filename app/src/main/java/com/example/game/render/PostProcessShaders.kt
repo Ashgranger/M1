@@ -108,10 +108,10 @@ object PostProcessShaders {
 
             // 1. 8-Tap Rotated Horizon SSAO for grounded crevices, architecture corners & character gear
             if (uEnableSsao > 0.5 && viewDist < 115.0) {
-                float aoRadiusWorld = clamp(viewDist * 0.036, 0.20, 1.35);
+                float aoRadiusWorld = clamp(viewDist * 0.038, 0.18, 1.45);
                 // Convert world radius to UV radius using projection X/Y scale
                 vec2 uvRadius = vec2(uProj[0][0], uProj[1][1]) * (aoRadiusWorld / viewDist) * 0.5;
-                uvRadius = clamp(uvRadius, texel * 2.5, vec2(0.048));
+                uvRadius = clamp(uvRadius, texel * 2.5, vec2(0.050));
 
                 float ang = jitter * 6.2831853;
                 float ca = cos(ang);
@@ -129,12 +129,12 @@ object PostProcessShaders {
                         float dist = length(diff);
                         float nd = dot(N, diff / max(dist, 0.001));
                         float rangeFade = smoothstep(0.0, 1.0, aoRadiusWorld / max(abs(P.z - S.z), 0.01));
-                        float distAtten = 1.0 / (1.0 + dist * dist * 0.35);
-                        occ += max(nd - 0.14, 0.0) * rangeFade * distAtten;
+                        float distAtten = 1.0 / (1.0 + dist * dist * 0.32);
+                        occ += max(nd - 0.12, 0.0) * rangeFade * distAtten;
                     }
                 }
                 float aoFade = 1.0 - smoothstep(48.0, 110.0, viewDist);
-                float ao = mix(1.0, clamp(1.0 - (occ / 8.0) * 1.48, 0.40, 1.0), aoFade);
+                float ao = mix(1.0, clamp(1.0 - (occ / 8.0) * 1.62, 0.36, 1.0), aoFade);
                 hdrCol *= ao;
             }
 
@@ -558,9 +558,9 @@ object PostProcessShaders {
                 float lumaB = lumaFromHdr(rgbB);
                 sceneHdr = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
             } else {
-                // Subtle Contrast-Adaptive Sharpening (CAS) on interior textured pixels
+                // Crisp Contrast-Adaptive Sharpening (CAS) on interior textured pixels
                 vec3 avgN = 0.25 * (rgbNW + rgbNE + rgbSW + rgbSE);
-                vec3 sharp = rgbM + (rgbM - avgN) * 0.22;
+                vec3 sharp = rgbM + (rgbM - avgN) * 0.26;
                 sceneHdr = max(sharp, vec3(0.0));
             }
 
@@ -572,7 +572,7 @@ object PostProcessShaders {
             // ACES Filmic Tone Mapping + subtle cinematic saturation polish
             vec3 mapped = acesFilm(totalHdr * uExposure);
             float lumaOut = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
-            mapped = mix(vec3(lumaOut), mapped, 1.06);
+            mapped = mix(vec3(lumaOut), mapped, 1.08);
 
             // Subtle lens vignette
             vec2 vigC = vUv - vec2(0.5);

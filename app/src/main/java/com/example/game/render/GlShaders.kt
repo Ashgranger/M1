@@ -133,6 +133,7 @@ object GlShaders {
         uniform float uFogDensity;
         uniform float uOvercast;
         uniform float uLightningFlash;
+        uniform float uTime;
         uniform float uHdrOutput;      // 1.0 = write linear HDR + SSR mask in alpha; 0.0 = ACES+sRGB direct
         uniform float uHdrScale;       // 1.0 for RGBA16F, <1.0 (e.g. 0.35) for packed RGBA8 fallback
 
@@ -335,37 +336,45 @@ object GlShaders {
             float ssrMask = 0.0;
 
             if (uMaterialId == 1) {
-                // MAT_CLOTH: Woven tactical Ripstop / Cordura fabric (matte dielectric with micro-sheen)
-                float weave = sin(vUv.x * 260.0) * sin(vUv.y * 260.0) * 0.028;
-                albedo *= (0.98 + weave);
+                // MAT_CLOTH: Distance-faded anti-aliased Ripstop / Cordura weave + soft grazing cloth sheen
+                float weaveFade = smoothstep(20.0, 3.5, camDist);
+                float weave = sin(vUv.x * 280.0) * sin(vUv.y * 280.0) * 0.032 * weaveFade;
+                float clothGrazing = pow(1.0 - max(dot(n, viewDir), 0.0), 3.4) * 0.14;
+                albedo = albedo * (0.98 + weave) + vec3(clothGrazing * 0.45);
                 bumpH = texLuma;
-                bumpStrength = (uUseTex > 0.5) ? 0.13 : 0.0;
-                roughness = 0.86 - texLuma * 0.08;
+                bumpStrength = (uUseTex > 0.5) ? (0.16 * (0.4 + 0.6 * weaveFade)) : 0.0;
+                roughness = clamp(0.86 - texLuma * 0.10, 0.64, 0.94);
                 metallic = 0.0;
-                wrapDiffuse = 0.16;
-                microAo = 0.88 + 0.12 * texLuma;
+                wrapDiffuse = 0.20;
+                microAo = 0.86 + 0.14 * texLuma;
             } else if (uMaterialId == 2) {
-                // MAT_SKIN: Warm subsurface-wrapped realistic skin with natural oil sheen
-                roughness = 0.48;
+                // MAT_SKIN: Dermal micro-pore normal bump + dual-lobe natural oil sheen + hemoglobin SSS
+                float poreFade = smoothstep(9.0, 1.2, camDist);
+                float pores = valueNoise(vUv * 260.0);
+                bumpH = pores * 0.55 + texLuma * 0.45;
+                bumpStrength = 0.065 * poreFade;
+                roughness = 0.44;
                 metallic = 0.0;
-                wrapDiffuse = 0.36;
-                sssStrength = 0.20;
+                clearcoat = 0.08;
+                coatRoughness = 0.32;
+                wrapDiffuse = 0.40;
+                sssStrength = 0.28;
             } else if (uMaterialId == 3) {
                 // MAT_GUNMETAL: Anisotropic brushed tactical steel & titanium armor
                 float brush = fbm2(vec2(vUv.x * 56.0, vUv.y * 16.0));
                 albedo *= (0.90 + brush * 0.18);
                 bumpH = brush * 0.55 + texLuma * 0.45;
-                bumpStrength = 0.14;
-                roughness = clamp(0.24 + (1.0 - brush) * 0.18, 0.16, 0.46);
-                metallic = 0.86;
-                ssrMask = 0.48;
+                bumpStrength = 0.16;
+                roughness = clamp(0.22 + (1.0 - brush) * 0.18, 0.14, 0.44);
+                metallic = 0.88;
+                ssrMask = 0.52;
             } else if (uMaterialId == 4) {
                 // MAT_VISOR_GLASS: Ballistic coated glass optics & NVG lenses
-                roughness = 0.07;
-                metallic = 0.12;
-                clearcoat = 0.85;
+                roughness = 0.06;
+                metallic = 0.14;
+                clearcoat = 0.90;
                 coatRoughness = 0.04;
-                ssrMask = 0.82;
+                ssrMask = 0.85;
             } else if (uMaterialId == 5) {
                 // MAT_CAST_IRON: Forged matte carbon steel / ballistic shield plate
                 float pebble = valueNoise(vLocalPos.xz * 56.0 + vLocalPos.xy * 42.0);
@@ -376,30 +385,43 @@ object GlShaders {
                 metallic = 0.78;
                 ssrMask = 0.28;
             } else if (uMaterialId == 6) {
-                // MAT_GLASS_TOWER: Metro skyscraper reflective curtain wall with mullions, blinds & warm interiors
+                // MAT_GLASS_TOWER: Metro skyscraper curtain wall with View-Dependent Parallax 3D Interior Rooms!
                 if (abs(n.y) < 0.5) {
                     vec2 cell = vec2(triUv.x / 2.4, triUv.y / 3.4);
                     vec2 f = fract(cell);
                     vec2 id = floor(cell);
                     float isGlass = step(0.11, f.x) * step(f.x, 0.89) * step(0.16, f.y) * step(f.y, 0.86);
                     float winRnd = hash21(id);
-                    float blinds = smoothstep(0.32, 0.72, f.y) * step(0.42, hash21(id + 7.3));
-                    float litWin = step(0.68, winRnd);
-                    vec3 darkInterior = vec3(0.04, 0.07, 0.11);
-                    vec3 warmOffice = vec3(0.95, 0.78, 0.48) * (0.45 + 0.55 * f.y);
-                    vec3 glassCol = mix(darkInterior, warmOffice, litWin * 0.62);
-                    glassCol = mix(glassCol, vec3(0.28, 0.31, 0.34), blinds * 0.38);
+                    float litWin = step(0.62, winRnd);
+
+                    // View-dependent parallax interior projection (floor, ceiling lights, back wall)
+                    float tanH = (abs(n.x) > abs(n.z)) ? viewDir.z : viewDir.x;
+                    vec2 paraUv = clamp(f + vec2(tanH * 0.30, viewDir.y * 0.28), vec2(0.0), vec2(1.0));
+                    float roomCeiling = smoothstep(0.76, 0.94, paraUv.y);
+                    float roomFloor = smoothstep(0.24, 0.06, paraUv.y);
+                    float backWall = 1.0 - max(roomCeiling, roomFloor);
+                    float ceilLamp = roomCeiling * smoothstep(0.26, 0.45, paraUv.x) * smoothstep(0.74, 0.55, paraUv.x);
+                    float blinds = smoothstep(0.56, 0.84, f.y) * step(0.46, hash21(id + 7.3));
+
+                    vec3 darkInterior = vec3(0.035, 0.065, 0.105) * (0.65 + 0.35 * backWall);
+                    vec3 warmWall = vec3(0.82, 0.68, 0.46) * (0.55 + 0.45 * backWall);
+                    vec3 warmFloor = vec3(0.42, 0.35, 0.26) * roomFloor;
+                    vec3 warmCeil = vec3(0.95, 0.86, 0.66) * (roomCeiling * 0.55 + ceilLamp * 0.95);
+                    vec3 warmOffice = warmWall * backWall + warmFloor + warmCeil;
+                    vec3 glassCol = mix(darkInterior, warmOffice, litWin * 0.72);
+                    glassCol = mix(glassCol, vec3(0.28, 0.32, 0.36), blinds * 0.42);
+
                     float mullion = 1.0 - isGlass;
                     float spandrel = step(f.y, 0.16);
                     vec3 frameCol = mix(albedo * 0.68, albedo * 0.44, spandrel);
                     albedo = mix(glassCol, frameCol, mullion);
                     bumpH = mullion * 0.85 + texLuma * 0.15;
-                    bumpStrength = 0.24;
-                    roughness = mix(0.08, 0.48, mullion);
-                    metallic = mix(0.15, 0.68, mullion);
-                    clearcoat = mix(0.90, 0.0, mullion);
-                    ssrMask = isGlass * 0.78;
-                    emissiveBoost = isGlass * litWin * 0.55;
+                    bumpStrength = 0.26;
+                    roughness = mix(0.07, 0.48, mullion);
+                    metallic = mix(0.16, 0.70, mullion);
+                    clearcoat = mix(0.92, 0.0, mullion);
+                    ssrMask = isGlass * 0.82;
+                    emissiveBoost = isGlass * litWin * (0.42 + ceilLamp * 0.55);
                 } else {
                     float roofTar = fbm2(triUv * 0.65);
                     albedo *= (0.70 + roofTar * 0.28);
@@ -408,14 +430,14 @@ object GlShaders {
                     roughness = 0.84;
                 }
             } else if (uMaterialId == 7 || uMaterialId == 8) {
-                // MAT_BRICK_WALL (7) & MAT_CONCRETE (8): Weathered masonry + Procedural Recessed Architectural Windows
+                // MAT_BRICK_WALL (7) & MAT_CONCRETE (8): Weathered masonry + Parallax 3D Recessed Windows
                 float isBrick = (uMaterialId == 7) ? 1.0 : 0.0;
                 float weathering = fbm2(vec2(triUv.x * (0.30 + isBrick * 0.16), triUv.y * 0.11));
                 albedo *= (0.85 + weathering * 0.24);
                 bumpH = texLuma * 0.78 + weathering * 0.22;
-                bumpStrength = mix(0.24, 0.32, isBrick);
+                bumpStrength = mix(0.26, 0.35, isBrick);
                 roughness = clamp(mix(0.76, 0.86, isBrick) + (0.5 - texLuma) * 0.14, 0.52, 0.95);
-                microAo = 0.84 + 0.16 * texLuma;
+                microAo = 0.82 + 0.18 * texLuma;
 
                 float wallSpan = (abs(n.x) > abs(n.z)) ? vObjScale.z : vObjScale.x;
                 if (abs(n.y) < 0.5 && vObjScale.y > 2.4 && wallSpan > 3.2) {
@@ -438,33 +460,37 @@ object GlShaders {
                         float gy = (storyY - 0.32) / 0.46;
                         float crossBar = max(step(abs(gx - 0.5), 0.055), step(abs(gy - 0.52), 0.05));
                         float winHash = hash21(winId + vec2(3.7, 9.1));
-                        float warmRoom = step(0.74, winHash);
-                        vec3 glassBase = vec3(0.05, 0.08, 0.12);
-                        vec3 warmGlow = vec3(0.92, 0.72, 0.40) * (0.40 + 0.55 * (1.0 - gy));
-                        vec3 paneCol = mix(glassBase, warmGlow, warmRoom * 0.48);
-                        vec3 sashCol = vec3(0.18, 0.19, 0.21);
+                        float warmRoom = step(0.70, winHash);
+                        float tanH = (abs(n.x) > abs(n.z)) ? viewDir.z : viewDir.x;
+                        vec2 roomP = clamp(vec2(gx, gy) + vec2(tanH * 0.28, viewDir.y * 0.25), vec2(0.0), vec2(1.0));
+                        float curtain = smoothstep(0.18, 0.0, min(gx, 1.0 - gx)) * step(0.45, hash21(winId + 19.4));
+                        vec3 glassBase = vec3(0.045, 0.075, 0.115) * (0.65 + 0.35 * roomP.y);
+                        vec3 warmGlow = vec3(0.92, 0.72, 0.40) * (0.38 + 0.62 * (1.0 - abs(roomP.y - 0.55)));
+                        vec3 paneCol = mix(glassBase, warmGlow, warmRoom * 0.58);
+                        paneCol = mix(paneCol, vec3(0.36, 0.33, 0.29), curtain * 0.55);
+                        vec3 sashCol = vec3(0.17, 0.18, 0.20);
                         albedo = mix(paneCol, sashCol, crossBar);
-                        bumpH = mix(0.12, 0.85, crossBar);
-                        bumpStrength = 0.28;
-                        roughness = mix(0.09, 0.54, crossBar);
-                        metallic = mix(0.10, 0.50, crossBar);
-                        clearcoat = mix(0.85, 0.0, crossBar);
-                        ssrMask = (1.0 - crossBar) * 0.72;
-                        emissiveBoost = (1.0 - crossBar) * warmRoom * 0.44;
+                        bumpH = mix(0.12, 0.88, crossBar);
+                        bumpStrength = 0.30;
+                        roughness = mix(0.08, 0.54, crossBar);
+                        metallic = mix(0.12, 0.50, crossBar);
+                        clearcoat = mix(0.88, 0.0, crossBar);
+                        ssrMask = (1.0 - crossBar) * 0.75;
+                        emissiveBoost = (1.0 - crossBar) * warmRoom * 0.48;
                     } else if (isSill > 0.5 || isLintel > 0.5) {
                         albedo = mix(albedo * 0.76, vec3(0.56, 0.55, 0.52), 0.58);
                         bumpH = 0.92;
-                        bumpStrength = 0.34;
+                        bumpStrength = 0.36;
                         roughness = 0.70;
                     } else if (inFrame > 0.5) {
-                        albedo *= 0.42;
+                        albedo *= 0.40;
                         bumpH = 0.30;
                         bumpStrength = 0.28;
                         roughness = 0.58;
                     } else {
                         float underSill = step(0.20, bayX) * step(bayX, 0.80) * smoothstep(0.16, 0.24, storyY) * step(storyY, 0.24) * edgeSafe * horizSafe;
                         float corniceBand = smoothstep(0.06, 0.0, abs(storyY - 0.04));
-                        microAo *= (1.0 - underSill * 0.38);
+                        microAo *= (1.0 - underSill * 0.42);
                         albedo = mix(albedo, albedo * 0.80, corniceBand * 0.55);
                     }
                 }
@@ -490,27 +516,38 @@ object GlShaders {
                 coatRoughness = 0.06;
                 ssrMask = 0.74;
             } else if (uMaterialId == 12) {
-                // MAT_TERRAIN: Anti-tiled turf/soil/pebbles + layered granite cliffs + wet reflective shoreline
+                // MAT_TERRAIN: Anti-tiled turf/soil/pebbles + stratified granite cliffs + coastal beach + alpine snow sparkle
                 float macro = fbm2(vWorldPos.xz * 0.036);
                 float mid = fbm2(vWorldPos.xz * 0.24);
                 vec3 dryEarth = vec3(0.36, 0.29, 0.20);
-                vec3 lushPatch = albedo * vec3(0.90, 1.10, 0.86);
-                vec3 terrainCol = mix(albedo, lushPatch, smoothstep(0.34, 0.72, macro));
-                terrainCol = mix(terrainCol, dryEarth, smoothstep(0.62, 0.86, mid) * 0.32);
+                vec3 lushPatch = albedo * vec3(0.88, 1.12, 0.84);
+                vec3 terrainCol = mix(albedo, lushPatch, smoothstep(0.32, 0.72, macro));
+                terrainCol = mix(terrainCol, dryEarth, smoothstep(0.60, 0.86, mid) * 0.34);
 
-                float rockBand = smoothstep(0.87, 0.56, n.y);
-                float strata = fbm2(vec2(vWorldPos.x * 0.16 + vWorldPos.z * 0.16, vWorldPos.y * 0.76));
-                vec3 cliffCol = vec3(0.37, 0.35, 0.33) * (0.72 + strata * 0.46);
-                terrainCol = mix(terrainCol, cliffCol, rockBand * 0.86);
+                float rockBand = smoothstep(0.86, 0.54, n.y);
+                float strata = fbm2(vec2(vWorldPos.x * 0.16 + vWorldPos.z * 0.16, vWorldPos.y * 0.82));
+                vec3 cliffCol = vec3(0.35, 0.33, 0.31) * (0.68 + strata * 0.52);
+                terrainCol = mix(terrainCol, cliffCol, rockBand * 0.88);
+
+                // Warm dry coastal sand transition right above the wet shoreline
+                float dryBeach = smoothstep(4.6, 1.8, vWorldPos.y) * smoothstep(0.55, 0.85, n.y);
+                terrainCol = mix(terrainCol, vec3(0.68, 0.61, 0.47) * (0.90 + texLuma * 0.20), dryBeach * 0.42);
 
                 float wetShore = 1.0 - smoothstep(0.05, 1.55, vWorldPos.y);
-                terrainCol *= mix(1.0, 0.56, wetShore);
+                terrainCol *= mix(1.0, 0.54, wetShore);
+
+                // Crisp alpine snow micro-sparkle at high mountain peaks
+                float snowMask = smoothstep(26.5, 31.0, vWorldPos.y) * smoothstep(0.68, 0.90, n.y);
+                if (snowMask > 0.02) {
+                    float glint = step(0.965, hash21(floor(vWorldPos.xz * 6.5))) * snowMask;
+                    terrainCol += vec3(0.65, 0.78, 0.95) * glint * max(dot(n, sun), 0.0);
+                }
 
                 albedo = terrainCol;
                 bumpH = texLuma * 0.64 + mid * 0.36;
-                bumpStrength = mix(0.34, 0.08, clamp(camDist / 165.0, 0.0, 1.0));
-                roughness = mix(0.88 - rockBand * 0.14, 0.16, wetShore);
-                ssrMask = wetShore * 0.58;
+                bumpStrength = mix(0.36, 0.08, clamp(camDist / 165.0, 0.0, 1.0));
+                roughness = mix(0.88 - rockBand * 0.16 - snowMask * 0.22, 0.15, wetShore);
+                ssrMask = wetShore * 0.62;
             } else if (uMaterialId == 13) {
                 // MAT_STUDIO_FLOOR: Polished tactical tarmac helipad pedestal with subtle wet reflection
                 float r = length(vWorldPos.xz);
@@ -642,13 +679,20 @@ object GlShaders {
             vec3 gndBounce = toLinear(vec3(0.26, 0.23, 0.18)) * (1.0 - uOvercast * 0.28);
             vec3 effSunColor = linSunCol * (1.0 - uOvercast * 0.58);
 
-            // Real-Time 16-Tap Rotated Poisson PCF Cast Shadow
+            // Real-Time 16-Tap Rotated Poisson PCF Cast Shadow + Drifting Volumetric Cloud Shadows!
             float ndotlRaw = dot(n, sun);
             float ndotlWrap = max((ndotlRaw + wrapDiffuse) / (1.0 + wrapDiffuse), 0.0);
             float ndotl = max(ndotlRaw, 0.0);
             float ndotv = max(dot(n, viewDir), 0.001);
             float shadowSoft = mix(1.0, 0.48 + 0.52 * smoothstep(0.0, 0.30, ndotlWrap), uShadowsEnabled);
             float castShadow = (uShadowsEnabled > 0.5) ? sampleSunShadow(vLightSpacePos, ndotlRaw) : 1.0;
+            float cloudShadow = 1.0;
+            if (uFogMaxDist > 1.0) {
+                vec2 cloudUv = vWorldPos.xz * 0.0068 + vec2(uTime * 0.014, uTime * 0.007);
+                float cloudField = fbm2(cloudUv);
+                cloudShadow = mix(1.0, 0.58, smoothstep(0.48, 0.78, cloudField) * (1.0 - uOvercast * 0.55));
+            }
+            float sunVisibility = castShadow * cloudShadow;
 
             // --- Direct Sunlight Cook-Torrance Microfacet GGX BRDF ---
             vec3 halfVec = normalize(sun + viewDir);
@@ -659,7 +703,7 @@ object GlShaders {
 
             vec3 specular = (NDF * G * F) / max(4.0 * ndotv * max(ndotl, 0.001), 0.001);
             vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-            vec3 directSun = (kD * (linAlbedo / PI) * ndotlWrap + specular * ndotl) * effSunColor * 4.4 * shadowSoft * castShadow;
+            vec3 directSun = (kD * (linAlbedo / PI) * ndotlWrap + specular * ndotl) * effSunColor * 4.4 * shadowSoft * sunVisibility;
 
             // Optional Dual-Lobe Clearcoat Specular (vehicles, optics, glass towers, wet rain puddles)
             if (clearcoat > 0.01) {
@@ -667,7 +711,7 @@ object GlShaders {
                 float Gc = geometrySmith(n, viewDir, sun, coatRoughness);
                 float Fc = 0.04 + 0.96 * pow(clamp(1.0 - max(dot(halfVec, viewDir), 0.0), 0.0, 1.0), 5.0);
                 float coatSpec = (Dc * Gc * Fc) / max(4.0 * ndotv * max(ndotl, 0.001), 0.001);
-                directSun += effSunColor * coatSpec * clearcoat * 1.45 * ndotl * castShadow;
+                directSun += effSunColor * coatSpec * clearcoat * 1.45 * ndotl * sunVisibility;
             }
 
             // --- Split-Sum Atmospheric Image-Based Lighting (Diffuse Hemisphere + Prefiltered Specular IBL) ---
@@ -751,6 +795,7 @@ object GlShaders {
         precision highp float;
         layout(location = 0) in vec3 aPos;
         layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in vec3 aColor;
         layout(location = 3) in vec4 aInstPosRot;
         layout(location = 4) in vec3 aInstScale;
         layout(location = 5) in vec3 aInstColor;
@@ -787,7 +832,7 @@ object GlShaders {
             vWorldPos = wp;
             vLocalPos = aPos;
             vNormal = normalize(rn);
-            vColor = aInstColor;
+            vColor = aInstColor * aColor;
             vUv = vec2(0.5, 0.5);
             vLightSpacePos = uLightViewProj * vec4(wp, 1.0);
             vObjScale = aInstScale;
@@ -1110,10 +1155,18 @@ object GlShaders {
                         waterDepth = max(vWorldPos.y - floorWp.y, 0.0);
                         vec2 refractUv = clamp(screenUv + wn.xz * (0.018 * clamp(waterDepth / 3.5, 0.0, 1.0)), vec2(0.002), vec2(0.998));
                         underWaterColor = texture(uOpaqueColorTex, refractUv).rgb / max(uHdrScale, 0.001);
-                        // Animated lapping coastal shoreline foam where depth < 1.35m
-                        float shoreBand = 1.0 - smoothstep(0.0, 1.35, waterDepth);
-                        float foamWave = sin(waterDepth * 9.0 - uTime * 3.4 + w3 * 4.5);
-                        shoreFoam = shoreBand * smoothstep(0.15, 0.75, foamWave * 0.5 + 0.5 + shoreBand * 0.45) * 0.72;
+                        // Animated sunlight caustic ripples projected onto shallow submerged seabed
+                        float causticFade = (1.0 - smoothstep(0.15, 3.8, waterDepth)) * (1.0 - uOvercast * 0.75);
+                        if (causticFade > 0.02) {
+                            float cA = wNoise(floorWp.xz * 1.45 + vec2(uTime * 0.62, -uTime * 0.44));
+                            float cB = wNoise(floorWp.xz * 1.85 - vec2(uTime * 0.52, uTime * 0.68));
+                            float caustic = pow(clamp(1.0 - abs(cA - cB) * 3.2, 0.0, 1.0), 3.0);
+                            underWaterColor += linSun * caustic * causticFade * 0.42;
+                        }
+                        // Animated lapping coastal shoreline foam where depth < 1.45m
+                        float shoreBand = 1.0 - smoothstep(0.0, 1.45, waterDepth);
+                        float foamWave = sin(waterDepth * 9.5 - uTime * 3.5 + w3 * 4.8);
+                        shoreFoam = shoreBand * smoothstep(0.12, 0.72, foamWave * 0.5 + 0.5 + shoreBand * 0.48) * 0.78;
                     }
 
                     // 12-Step World-Space Raymarch SSR across ocean surface!

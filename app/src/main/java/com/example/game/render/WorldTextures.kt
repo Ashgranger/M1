@@ -11,7 +11,7 @@ import android.opengl.GLUtils
 import kotlin.random.Random
 
 // ============================================================================
-// SECTION: 512x512 SEAMLESS PROCEDURAL WORLD TEXTURES (OpenGL ES 3.0 Mipmapped)
+// SECTION: HIGH-DETAIL SEAMLESS PROCEDURAL WORLD TEXTURES (OpenGL ES 3.0 Mipmapped)
 // ============================================================================
 
 class WorldTextures {
@@ -53,13 +53,13 @@ class WorldTextures {
             return ids[0]
         }
 
-        /** Seamless organic turf/soil/pebble micro-detail map with wrap-around clusters for tile-free terrain. */
+        /** Seamless organic turf/soil/pebble micro-detail map with rich soil depth & grass blades. */
         private fun createTerrainDetailBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            c.drawColor(Color.rgb(218, 224, 214))
+            c.drawColor(Color.rgb(214, 222, 210))
             val rng = Random(1013)
 
             fun drawWrappedCircle(x: Float, y: Float, r: Float) {
@@ -72,55 +72,57 @@ class WorldTextures {
                 }
             }
 
-            // Large organic moss, clover & soil patches (seamless across tile boundaries)
-            for (i in 0 until 220) {
+            // Large organic moss, clover & fertile loam soil patches (seamless wrap)
+            for (i in 0 until 260) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val r = 16f + rng.nextFloat() * 44f
+                val r = 16f + rng.nextFloat() * 46f
                 val dark = rng.nextBoolean()
-                val v = if (dark) 166 + rng.nextInt(34) else 220 + rng.nextInt(32)
-                p.color = Color.argb(46, v - 4, (v + 6).coerceAtMost(255), v - 10)
+                val v = if (dark) 156 + rng.nextInt(38) else 218 + rng.nextInt(34)
+                p.color = Color.argb(52, v - 4, (v + 7).coerceAtMost(255), v - 12)
                 drawWrappedCircle(x, y, r)
             }
-            // Medium organic tuft clumps
-            for (i in 0 until 850) {
+            // Medium organic turf & root clumps
+            for (i in 0 until 1100) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val r = 4f + rng.nextFloat() * 11f
-                val v = 160 + rng.nextInt(82)
-                p.color = Color.argb(56, v - 6, (v + 8).coerceAtMost(255), v - 12)
+                val r = 3.5f + rng.nextFloat() * 10.5f
+                val v = 148 + rng.nextInt(94)
+                p.color = Color.argb(62, v - 6, (v + 8).coerceAtMost(255), v - 14)
                 drawWrappedCircle(x, y, r)
             }
-            // Crisp crisscrossing wild grass & straw micro-blades
+            // Crisp crisscrossing wild grass & golden dry straw micro-blades
             p.strokeWidth = 1.4f
-            for (i in 0 until 3200) {
+            for (i in 0 until 4400) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val len = 5f + rng.nextFloat() * 12f
+                val len = 4.5f + rng.nextFloat() * 12.5f
                 val ang = rng.nextFloat() * 6.283f
-                val shade = 158 + rng.nextInt(92)
-                p.color = Color.argb(110, shade - 8, (shade + 10).coerceAtMost(255), shade - 14)
+                val shade = 148 + rng.nextInt(102)
+                p.color = Color.argb(122, shade - 6, (shade + 10).coerceAtMost(255), shade - 14)
                 c.drawLine(x, y, x + kotlin.math.cos(ang) * len, y + kotlin.math.sin(ang) * len, p)
             }
-            // Scattered natural stone pebbles
-            for (i in 0 until 380) {
+            // Natural stone pebbles with subtle contact shadow
+            for (i in 0 until 460) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val r = 1.2f + rng.nextFloat() * 2.5f
-                val g = 132 + rng.nextInt(88)
-                p.color = Color.argb(135, g, g - 3, g - 8)
+                val r = 1.2f + rng.nextFloat() * 2.6f
+                p.color = Color.argb(95, 72, 68, 62)
+                c.drawCircle(x + 1f, y + 1f, r + 0.6f, p)
+                val g = 136 + rng.nextInt(88)
+                p.color = Color.argb(150, g, g - 3, g - 8)
                 c.drawCircle(x, y, r, p)
             }
             return bmp
         }
 
-        /** Seamless overlapping architectural slate / terracotta roof shingles with deep shadow courses. */
+        /** Seamless overlapping architectural slate / terracotta roof shingles with moss patina & shadow courses. */
         private fun createRoofShingleBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            c.drawColor(Color.rgb(168, 170, 174))
+            c.drawColor(Color.rgb(162, 164, 168))
             val rng = Random(7079)
             val rows = 14
             val cols = 10
@@ -131,47 +133,58 @@ class WorldTextures {
                 for (col in -1..cols) {
                     val x0 = col * cw + off
                     val y0 = r * rh
-                    val tone = 168 + rng.nextInt(54)
-                    p.color = Color.rgb(tone, tone - 2, tone - 4)
+                    val tone = 160 + rng.nextInt(64)
+                    p.color = Color.rgb(tone, tone - 2, tone - 5)
                     c.drawRect(x0 + 1.5f, y0 + 1.5f, x0 + cw - 1.5f, y0 + rh - 2f, p)
+                    // Subtle vertical tile weathering grain
+                    p.color = Color.argb(34, 48, 52, 46)
+                    c.drawRect(x0 + 2f, y0 + rh * 0.55f, x0 + cw - 2f, y0 + rh - 4f, p)
                     // Deep overlapping shingle shadow lip along bottom edge
-                    p.color = Color.argb(130, 38, 40, 44)
-                    c.drawRect(x0, y0 + rh - 5f, x0 + cw, y0 + rh, p)
-                    p.color = Color.argb(42, 245, 245, 250)
+                    p.color = Color.argb(152, 32, 34, 38)
+                    c.drawRect(x0, y0 + rh - 5.5f, x0 + cw, y0 + rh, p)
+                    p.color = Color.argb(48, 248, 248, 252)
                     c.drawRect(x0 + 2f, y0 + 2f, x0 + cw - 2f, y0 + 4.5f, p)
                 }
             }
             return bmp
         }
 
-        /** Seamless grainy city asphalt with coarse stone aggregate & sealed tar cracks. */
+        /** Seamless grainy city asphalt with coarse basalt aggregate, oil tracks & sealed branching tar cracks. */
         private fun createAsphaltBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            c.drawColor(Color.rgb(218, 220, 224))
+            c.drawColor(Color.rgb(214, 216, 220))
             val rng = Random(2027)
 
-            // Aggregate grit speckles
-            for (i in 0 until 5200) {
+            // Subtle worn tire-track sheen bands
+            p.color = Color.argb(26, 98, 100, 106)
+            c.drawRect(s * 0.16f, 0f, s * 0.34f, s.toFloat(), p)
+            c.drawRect(s * 0.66f, 0f, s * 0.84f, s.toFloat(), p)
+
+            // High-density aggregate basalt grit speckles
+            for (i in 0 until 7200) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val r = 0.9f + rng.nextFloat() * 2.1f
-                val g = 138 + rng.nextInt(106)
-                p.color = Color.argb(155, g, g, g + 2)
+                val r = 0.8f + rng.nextFloat() * 2.1f
+                val g = 126 + rng.nextInt(118)
+                p.color = Color.argb(165, g, g, (g + 2).coerceAtMost(255))
                 c.drawCircle(x, y, r, p)
             }
-            // Subtle dark tar cracks
+            // Branching tar-sealed stress cracks with light edge bevel
             p.style = Paint.Style.STROKE
-            p.strokeWidth = 2.4f
-            p.color = Color.argb(135, 76, 78, 82)
-            for (k in 0 until 7) {
+            for (k in 0 until 9) {
                 var cx = rng.nextFloat() * s
                 var cy = rng.nextFloat() * s
-                for (step in 0 until 18) {
-                    val nx = cx + (rng.nextFloat() - 0.5f) * 28f
+                for (step in 0 until 20) {
+                    val nx = cx + (rng.nextFloat() - 0.5f) * 26f
                     val ny = cy + (rng.nextFloat() - 0.35f) * 26f
+                    p.strokeWidth = 3.6f
+                    p.color = Color.argb(40, 236, 238, 242)
+                    c.drawLine(cx + 1.2f, cy + 1.2f, nx + 1.2f, ny + 1.2f, p)
+                    p.strokeWidth = 2.4f
+                    p.color = Color.argb(155, 64, 66, 70)
                     c.drawLine(cx, cy, nx, ny, p)
                     cx = nx; cy = ny
                 }
@@ -179,64 +192,66 @@ class WorldTextures {
             return bmp
         }
 
-        /** Seamless architectural poured concrete slabs with expansion joints, tie-rod holes & streaks. */
+        /** Seamless architectural poured concrete slabs with formwork seams, rain streaks & tie-rod dimples. */
         private fun createConcreteBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            c.drawColor(Color.rgb(228, 226, 222))
+            c.drawColor(Color.rgb(226, 224, 220))
             val rng = Random(3037)
 
-            // Fine concrete porosity & mineral grain
-            for (i in 0 until 2800) {
+            // Fine concrete porosity, aggregate pitting & tonal weathering
+            for (i in 0 until 3600) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                val r = 1f + rng.nextFloat() * 3.5f
-                val v = 185 + rng.nextInt(58)
-                p.color = Color.argb(72, v, v - 1, v - 3)
+                val r = 1f + rng.nextFloat() * 3.4f
+                val v = 178 + rng.nextInt(64)
+                p.color = Color.argb(78, v, v - 1, v - 3)
                 c.drawCircle(x, y, r, p)
             }
-            // Vertical rain weathering streaks
-            for (i in 0 until 44) {
+            // Vertical rain runoff weathering streaks from slab joints
+            for (i in 0 until 56) {
                 val x = rng.nextFloat() * s
-                val w = 4f + rng.nextFloat() * 14f
-                val h = 80f + rng.nextFloat() * 260f
-                val y = rng.nextFloat() * s
-                p.shader = LinearGradient(x, y, x, y + h, Color.argb(46, 95, 92, 88), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                val w = 4f + rng.nextFloat() * 15f
+                val h = 75f + rng.nextFloat() * 260f
+                val y = if (i % 2 == 0) 0f else s * 0.5f
+                p.shader = LinearGradient(x, y, x, y + h, Color.argb(56, 86, 84, 78), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                 c.drawRect(x, y, x + w, y + h, p)
             }
             p.shader = null
-            // Recessed expansion slab seams (2x2 panels)
-            p.color = Color.argb(150, 118, 116, 112)
-            c.drawRect(0f, 0f, s.toFloat(), 4f, p)
-            c.drawRect(0f, s * 0.5f - 2f, s.toFloat(), s * 0.5f + 2f, p)
-            c.drawRect(0f, 0f, 4f, s.toFloat(), p)
-            c.drawRect(s * 0.5f - 2f, 0f, s * 0.5f + 2f, s.toFloat(), p)
+            // Recessed expansion slab seams (2x2 panels with light top lip)
+            p.color = Color.argb(165, 106, 104, 100)
+            c.drawRect(0f, 0f, s.toFloat(), 4.5f, p)
+            c.drawRect(0f, s * 0.5f - 2.2f, s.toFloat(), s * 0.5f + 2.2f, p)
+            c.drawRect(0f, 0f, 4.5f, s.toFloat(), p)
+            c.drawRect(s * 0.5f - 2.2f, 0f, s * 0.5f + 2.2f, s.toFloat(), p)
+            p.color = Color.argb(65, 250, 248, 244)
+            c.drawRect(0f, 4.5f, s.toFloat(), 6.5f, p)
+            c.drawRect(0f, s * 0.5f + 2.2f, s.toFloat(), s * 0.5f + 4.2f, p)
             // Formwork tie-rod recessed bolt dimples
-            p.color = Color.argb(140, 108, 106, 104)
+            p.color = Color.argb(150, 96, 94, 92)
             for (gx in floatArrayOf(64f, 192f, 320f, 448f)) {
                 for (gy in floatArrayOf(64f, 192f, 320f, 448f)) {
-                    c.drawCircle(gx, gy, 4.5f, p)
+                    c.drawCircle(gx, gy, 4.8f, p)
                 }
             }
             return bmp
         }
 
-        /** Seamless running-bond kiln-fired masonry brick courses with varied clay tones & recessed mortar. */
+        /** Seamless running-bond kiln-fired masonry brick courses with chipped bevels & recessed mortar. */
         private fun createBrickBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            // Recessed mortar bed
-            c.drawColor(Color.rgb(162, 158, 150))
+            c.drawColor(Color.rgb(154, 150, 142))
             val rng = Random(4049)
             val rows = 12
             val cols = 6
             val rowH = s.toFloat() / rows
             val colW = s.toFloat() / cols
-            val mortar = 4.5f
+            val mortar = 4.6f
 
             for (r in 0 until rows) {
                 val offset = if (r % 2 == 1) colW * 0.5f else 0f
@@ -245,31 +260,31 @@ class WorldTextures {
                     val y0 = r * rowH + mortar * 0.5f
                     val x1 = x0 + colW - mortar
                     val y1 = y0 + rowH - mortar
-                    val tone = 192 + rng.nextInt(58)
-                    val warm = rng.nextInt(24) - 10
+                    val tone = 182 + rng.nextInt(68)
+                    val warm = rng.nextInt(28) - 10
                     p.color = Color.rgb(
-                        (tone + warm).coerceIn(130, 252),
-                        (tone - 6).coerceIn(120, 245),
-                        (tone - 14).coerceIn(115, 240)
+                        (tone + warm).coerceIn(124, 252),
+                        (tone - 8).coerceIn(114, 245),
+                        (tone - 16).coerceIn(108, 240)
                     )
                     c.drawRect(x0, y0, x1, y1, p)
-                    // Top bevel highlight & bottom lip shadow
-                    p.color = Color.argb(38, 255, 250, 244)
-                    c.drawRect(x0, y0, x1, y0 + 2.5f, p)
-                    p.color = Color.argb(54, 48, 36, 30)
-                    c.drawRect(x0, y1 - 3f, x1, y1, p)
+                    // Top bevel highlight & deep underside mortar shadow
+                    p.color = Color.argb(46, 255, 250, 244)
+                    c.drawRect(x0, y0, x1, y0 + 2.8f, p)
+                    p.color = Color.argb(70, 42, 30, 24)
+                    c.drawRect(x0, y1 - 3.6f, x1, y1, p)
                 }
             }
-            // Surface masonry grit
-            for (i in 0 until 1400) {
-                val g = 90 + rng.nextInt(120)
-                p.color = Color.argb(45, g, g, g)
-                c.drawCircle(rng.nextFloat() * s, rng.nextFloat() * s, 1.5f, p)
+            // Kiln firing speckles & subtle mineral efflorescence
+            for (i in 0 until 1900) {
+                val g = 86 + rng.nextInt(134)
+                p.color = Color.argb(52, g, g, g)
+                c.drawCircle(rng.nextFloat() * s, rng.nextFloat() * s, 1.4f, p)
             }
             return bmp
         }
 
-        /** Seamless military timber supply crate with slatted pine boards, diagonal brace & corner rivets. */
+        /** Seamless military timber supply crate with slatted pine boards, grain & iron corner brackets. */
         private fun createWoodCrateBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
@@ -278,44 +293,40 @@ class WorldTextures {
             c.drawColor(Color.rgb(218, 206, 184))
             val rng = Random(5051)
 
-            // 6 horizontal timber planks with grain lines
             val planks = 6
             val ph = s.toFloat() / planks
             for (i in 0 until planks) {
                 val y0 = i * ph
-                val shade = 198 + rng.nextInt(40)
+                val shade = 192 + rng.nextInt(46)
                 p.color = Color.rgb(shade, (shade * 0.96f).toInt(), (shade * 0.88f).toInt())
                 c.drawRect(0f, y0, s.toFloat(), y0 + ph, p)
                 p.strokeWidth = 1.4f
-                for (g in 0 until 24) {
+                for (g in 0 until 32) {
                     val gy = y0 + rng.nextFloat() * ph
-                    p.color = Color.argb(38, 92, 66, 38)
+                    p.color = Color.argb(44, 86, 60, 34)
                     c.drawLine(0f, gy, s.toFloat(), gy + (rng.nextFloat() - 0.5f) * 6f, p)
                 }
-                // Dark recessed plank gap
-                p.color = Color.argb(180, 68, 52, 34)
-                c.drawRect(0f, y0, s.toFloat(), y0 + 3.5f, p)
+                p.color = Color.argb(195, 60, 46, 28)
+                c.drawRect(0f, y0, s.toFloat(), y0 + 3.8f, p)
             }
-            // Outer reinforced crate frame + iron corner brackets
             p.style = Paint.Style.STROKE
             p.strokeWidth = 34f
-            p.color = Color.argb(120, 152, 134, 108)
+            p.color = Color.argb(126, 148, 130, 104)
             c.drawRect(17f, 17f, s - 17f, s - 17f, p)
-            p.strokeWidth = 4f
-            p.color = Color.argb(165, 62, 48, 32)
+            p.strokeWidth = 4.5f
+            p.color = Color.argb(175, 56, 44, 28)
             c.drawRect(34f, 34f, s - 34f, s - 34f, p)
-            // Corner bolt rivets
             p.style = Paint.Style.FILL
-            p.color = Color.rgb(72, 74, 78)
+            p.color = Color.rgb(66, 68, 72)
             for (bx in floatArrayOf(22f, s - 22f)) {
                 for (by in floatArrayOf(22f, s - 22f)) {
-                    c.drawCircle(bx, by, 7f, p)
+                    c.drawCircle(bx, by, 7.5f, p)
                 }
             }
             return bmp
         }
 
-        /** Seamless corrugated steel shipping container siding with vertical ribs, scuffs & rust streaks. */
+        /** Seamless corrugated steel shipping container siding with deep stamped ribs & realistic rust drips. */
         private fun createContainerBitmap(): Bitmap {
             val s = 512
             val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
@@ -324,7 +335,6 @@ class WorldTextures {
             c.drawColor(Color.rgb(220, 224, 228))
             val rng = Random(6067)
 
-            // Vertical stamped steel corrugations
             val ribs = 16
             val rw = s.toFloat() / ribs
             for (i in 0 until ribs) {
@@ -332,26 +342,35 @@ class WorldTextures {
                 p.shader = LinearGradient(
                     x0, 0f, x0 + rw, 0f,
                     intArrayOf(
-                        Color.rgb(162, 166, 172),
-                        Color.rgb(242, 245, 248),
-                        Color.rgb(226, 230, 234),
-                        Color.rgb(144, 148, 154)
+                        Color.rgb(142, 146, 152),
+                        Color.rgb(246, 248, 252),
+                        Color.rgb(224, 228, 232),
+                        Color.rgb(126, 130, 138)
                     ),
-                    floatArrayOf(0f, 0.30f, 0.65f, 1f),
+                    floatArrayOf(0f, 0.28f, 0.65f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 c.drawRect(x0, 0f, x0 + rw, s.toFloat(), p)
             }
             p.shader = null
-            // Top & bottom welded frame rails
-            p.color = Color.argb(140, 128, 132, 138)
-            c.drawRect(0f, 0f, s.toFloat(), 26f, p)
-            c.drawRect(0f, s - 26f, s.toFloat(), s.toFloat(), p)
-            // Weathered paint scrapes & rust dings
-            for (i in 0 until 260) {
+            // Top & bottom welded structural rails
+            p.color = Color.argb(155, 118, 122, 128)
+            c.drawRect(0f, 0f, s.toFloat(), 28f, p)
+            c.drawRect(0f, s - 28f, s.toFloat(), s.toFloat(), p)
+            // Vertical rust drip streaks from top weld seam
+            for (i in 0 until 32) {
+                val x = rng.nextFloat() * s
+                val w = 3f + rng.nextFloat() * 8f
+                val h = 40f + rng.nextFloat() * 140f
+                p.shader = LinearGradient(x, 24f, x, 24f + h, Color.argb(82, 128, 72, 42), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                c.drawRect(x, 24f, x + w, 24f + h, p)
+            }
+            p.shader = null
+            // Weathered paint scrapes & rust chips
+            for (i in 0 until 320) {
                 val x = rng.nextFloat() * s
                 val y = rng.nextFloat() * s
-                p.color = Color.argb(58, 126, 86, 62)
+                p.color = Color.argb(66, 124, 80, 56)
                 c.drawCircle(x, y, 2f + rng.nextFloat() * 7f, p)
             }
             return bmp
