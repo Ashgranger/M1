@@ -351,6 +351,12 @@ class ZoneZeroViewModel(app: Application) : AndroidViewModel(app) {
         return won
     }
 
+    // --- Avatar Studio Customization ---
+    fun updateAvatar(transform: (com.example.game.config.AvatarProfile) -> com.example.game.config.AvatarProfile) {
+        audio.playUiClick()
+        updateSave { it.copy(avatar = transform(it.avatar)) }
+    }
+
     // --- Settings, HUD Editor & Reset ---
     fun updateSettings(transform: (GameSettings) -> GameSettings) {
         updateSave { it.copy(settings = transform(it.settings)) }

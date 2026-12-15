@@ -179,8 +179,10 @@ class MatchEngine(
         planeZ = planeStartZ
         planeYaw = atan2(planeEndX - planeStartX, planeEndZ - planeStartZ)
 
-        // Build human actor with equipped cosmetics
+        // Build human actor with equipped cosmetics & customized hero avatar
         val skin = ProgressionCatalog.COSMETIC_BY_ID[saveData.equippedCharacterSkin]
+        val preset = com.example.game.config.AvatarPresets.byId(saveData.avatar.presetId)
+        val usePresetPalette = saveData.equippedCharacterSkin == "skin_cyber_scout"
         val chute = ProgressionCatalog.COSMETIC_BY_ID[saveData.equippedParachute]
         val trail = ProgressionCatalog.COSMETIC_BY_ID[saveData.equippedBulletTrail]
         human = Actor(
@@ -188,10 +190,11 @@ class MatchEngine(
             name = saveData.playerName.ifBlank { "OPERATIVE" },
             isHuman = true,
             personality = BotPersonality.AGGRESSIVE,
-            skinPrimaryRgb = skin?.primaryRgb ?: floatArrayOf(0.28f, 0.32f, 0.29f),
-            skinAccentRgb = skin?.accentRgb ?: floatArrayOf(0.14f, 0.68f, 0.78f),
+            skinPrimaryRgb = if (usePresetPalette) preset.defaultJacketRgb else (skin?.primaryRgb ?: preset.defaultJacketRgb),
+            skinAccentRgb = if (usePresetPalette) preset.defaultAccentRgb else (skin?.accentRgb ?: preset.defaultAccentRgb),
             parachuteRgb = chute?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f),
-            trailRgb = trail?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f)
+            trailRgb = trail?.primaryRgb ?: floatArrayOf(0.0f, 0.94f, 1.0f),
+            avatar = saveData.avatar
         ).apply {
             flashlightOn = timeOfDay.isNight
             // Fair starter combat loadout: Valkyrie AR + Pulse Pistol, 50 Shield, Lv.1 Vest & medical supplies
@@ -222,7 +225,8 @@ class MatchEngine(
                 skinPrimaryRgb = botSkin.primaryRgb,
                 skinAccentRgb = botSkin.accentRgb,
                 parachuteRgb = botSkin.accentRgb,
-                trailRgb = floatArrayOf(1.0f, 0.55f, 0.25f)
+                trailRgb = floatArrayOf(1.0f, 0.55f, 0.25f),
+                avatar = com.example.game.config.AvatarPresets.randomBotProfile(rng)
             ).apply {
                 planeJumpProgress = 0.14f + rng.nextFloat() * 0.72f
                 flashlightOn = timeOfDay.isNight

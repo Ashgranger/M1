@@ -120,5 +120,6 @@ data class PlayerSaveData(
     val weaponMasteryXp: Map<String, Int> = emptyMap(),
     val claimedMasteryRewards: List<String> = emptyList(),
     val stats: CareerStats = CareerStats(),
-    val settings: GameSettings = GameSettings()
+    val settings: GameSettings = GameSettings(),
+    val avatar: com.example.game.config.AvatarProfile = com.example.game.config.AvatarProfile()
 )

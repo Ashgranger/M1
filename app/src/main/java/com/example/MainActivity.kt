@@ -259,7 +259,8 @@ private fun ZoneZeroApp(
                 onOpenSpin = vm::openLuckySpin,
                 onEquipCosmetic = { id ->
                     ProgressionCatalog.COSMETIC_BY_ID[id]?.let { vm.equipCosmetic(it) }
-                }
+                },
+                onUpdateAvatar = vm::updateAvatar
             )
             AppScreen.SHOP -> ShopScreen(
                 save = save,

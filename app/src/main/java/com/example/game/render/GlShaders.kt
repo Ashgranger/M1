@@ -28,6 +28,7 @@ object MaterialIds {
     const val MAT_CONTAINER = 18
     const val MAT_GRASS = 19
     const val MAT_ROOF_SHINGLE = 20
+    const val MAT_HAIR = 21
 }
 
 object GlShaders {
@@ -348,17 +349,17 @@ object GlShaders {
                 wrapDiffuse = 0.20;
                 microAo = 0.86 + 0.14 * texLuma;
             } else if (uMaterialId == 2) {
-                // MAT_SKIN: Dermal micro-pore normal bump + dual-lobe natural oil sheen + hemoglobin SSS
-                float poreFade = smoothstep(9.0, 1.2, camDist);
-                float pores = valueNoise(vUv * 260.0);
-                bumpH = pores * 0.55 + texLuma * 0.45;
-                bumpStrength = 0.065 * poreFade;
-                roughness = 0.44;
+                // MAT_SKIN: Hero-grade dermal micro-pore detail + natural studio oil sheen + warm hemoglobin SSS
+                float poreFade = smoothstep(7.5, 1.0, camDist);
+                float pores = valueNoise(vUv * 280.0);
+                bumpH = pores * 0.42 + texLuma * 0.58;
+                bumpStrength = 0.042 * poreFade;
+                roughness = 0.42;
                 metallic = 0.0;
-                clearcoat = 0.08;
-                coatRoughness = 0.32;
-                wrapDiffuse = 0.40;
-                sssStrength = 0.28;
+                clearcoat = 0.11;
+                coatRoughness = 0.30;
+                wrapDiffuse = 0.44;
+                sssStrength = 0.32;
             } else if (uMaterialId == 3) {
                 // MAT_GUNMETAL: Anisotropic brushed tactical steel & titanium armor
                 float brush = fbm2(vec2(vUv.x * 56.0, vUv.y * 16.0));
@@ -631,6 +632,15 @@ object GlShaders {
                 bumpStrength = 0.32;
                 roughness = mix(0.66, 0.88, mossPatch);
                 microAo = 0.82 + 0.18 * texLuma;
+            } else if (uMaterialId == 21) {
+                // MAT_HAIR: Silky anisotropic strand bump + soft root AO (Kajiya-Kay highlight added below)
+                float strandWave = sin(vUv.x * 340.0 + fbm2(vUv * 18.0) * 6.0) * 0.5 + 0.5;
+                bumpH = texLuma * 0.68 + strandWave * 0.32;
+                bumpStrength = 0.14 * smoothstep(14.0, 2.0, camDist);
+                roughness = 0.34;
+                metallic = 0.04;
+                wrapDiffuse = 0.30;
+                microAo = 0.78 + 0.22 * texLuma;
             }
 
             if (bumpStrength > 0.001) {
@@ -712,6 +722,23 @@ object GlShaders {
                 float Fc = 0.04 + 0.96 * pow(clamp(1.0 - max(dot(halfVec, viewDir), 0.0), 0.0, 1.0), 5.0);
                 float coatSpec = (Dc * Gc * Fc) / max(4.0 * ndotv * max(ndotl, 0.001), 0.001);
                 directSun += effSunColor * coatSpec * clearcoat * 1.45 * ndotl * sunVisibility;
+            }
+
+            // Kajiya-Kay Anisotropic Silky Hair Specular Halo (PUBG / Free Fire Hero Hair Sheen)
+            if (uMaterialId == 21) {
+                vec3 bitan = normalize(cross(n, vec3(0.0, 1.0, 0.001)));
+                vec3 hairT = normalize(cross(bitan, n));
+                float shift = (texLuma - 0.5) * 0.26;
+                vec3 tPrimary = normalize(hairT + n * (0.14 + shift));
+                vec3 tSecondary = normalize(hairT + n * (-0.18 + shift));
+                float th1 = dot(tPrimary, halfVec);
+                float th2 = dot(tSecondary, halfVec);
+                float sinTH1 = sqrt(max(1.0 - th1 * th1, 0.0));
+                float sinTH2 = sqrt(max(1.0 - th2 * th2, 0.0));
+                float spec1 = pow(sinTH1, 48.0) * 0.65;
+                float spec2 = pow(sinTH2, 18.0) * 0.42;
+                vec3 hairSheen = (vec3(0.95, 0.96, 1.0) * spec1 + mix(linAlbedo, vec3(1.0), 0.35) * spec2) * effSunColor * (0.45 + 0.55 * ndotlWrap) * sunVisibility;
+                directSun += hairSheen * 1.35;
             }
 
             // --- Split-Sum Atmospheric Image-Based Lighting (Diffuse Hemisphere + Prefiltered Specular IBL) ---

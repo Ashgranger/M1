@@ -50,7 +50,8 @@ class Actor(
     val skinPrimaryRgb: FloatArray,
     val skinAccentRgb: FloatArray,
     val parachuteRgb: FloatArray,
-    val trailRgb: FloatArray
+    val trailRgb: FloatArray,
+    val avatar: com.example.game.config.AvatarProfile = com.example.game.config.AvatarProfile()
 ) {
     var alive: Boolean = true
     var dropPhase: DropPhase = DropPhase.IN_PLANE
